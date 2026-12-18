@@ -1,0 +1,80 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/moe.py b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+index 9f77812..17b7407 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/moe.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+@@ -47,9 +47,11 @@ from vllm.triton_utils import tl, triton
+ RouterBiasSpace = Literal["logit", "score"]
+ 
+ _INT64_MIN = tl.constexpr(-(2**63))
++_MOE_MIN_P_RATIO = float(os.environ.get("VLLM_ML5_MOE_MIN_P", "0.0"))
++_MOE_MIN_K = max(1, int(os.environ.get("VLLM_ML5_MOE_MIN_K", "2")))
+ 
+ 
+-@triton.jit(do_not_specialize=["logits_stride", "routed_scale"])
++@triton.jit(do_not_specialize=["logits_stride", "routed_scale", "min_p_ratio"])
+ def _sigmoid_bias_topk_kernel(
+     logits_ptr: tl.tensor,
+     bias_ptr: tl.tensor,
+@@ -58,6 +60,7 @@ def _sigmoid_bias_topk_kernel(
+     is_padding_ptr: tl.tensor,
+     logits_stride: tl.tensor,
+     routed_scale: tl.tensor,
++    min_p_ratio,
+     NUM_EXPERTS: tl.constexpr,
+     TOPK: tl.constexpr,
+     BIAS_ON_LOGITS: tl.constexpr,
+@@ -65,6 +68,7 @@ def _sigmoid_bias_topk_kernel(
+     BLOCK_K: tl.constexpr,
+     BITONIC: tl.constexpr,
+     HAS_PADDING: tl.constexpr,
++    MIN_K: tl.constexpr,
+ ) -> None:
+     row = tl.program_id(0).to(tl.int64)
+     row_ptr = logits_ptr + row * logits_stride
+@@ -94,7 +98,12 @@ def _sigmoid_bias_topk_kernel(
+ 
+     weights = tl.load(row_ptr + topk_ids, mask=k_mask, other=0.0)
+     weights = tl.where(k_mask, tl.sigmoid(weights), 0.0)
+-    weights = weights / tl.sum(weights, axis=0) * routed_scale
++    if min_p_ratio > 0.0:
++        max_w = tl.max(weights, axis=0)
++        keep = k_mask & ((k_cols < MIN_K) | (weights >= max_w * min_p_ratio))
++        weights = tl.where(keep, weights, 0.0)
++        topk_ids = tl.where(keep, topk_ids, -1)
++    weights = weights / tl.maximum(tl.sum(weights, axis=0), 1e-12) * routed_scale
+     if HAS_PADDING:
+         is_padding = tl.load(is_padding_ptr + row)
+         topk_ids = tl.where(is_padding, -1, topk_ids)
+@@ -140,6 +149,7 @@ def sigmoid_bias_topk(
+             is_padding,
+             logits.stride(0),
+             routed_scale,
++            _MOE_MIN_P_RATIO,
+             NUM_EXPERTS=num_experts,
+             TOPK=topk,
+             BIAS_ON_LOGITS=bias_on_logits,
+@@ -147,6 +157,7 @@ def sigmoid_bias_topk(
+             BLOCK_K=max(triton.next_power_of_2(topk), 2),
+             BITONIC=bitonic,
+             HAS_PADDING=is_padding is not None,
++            MIN_K=_MOE_MIN_K,
+             num_warps=num_warps,
+         )
+     return topk_weights, topk_ids
+@@ -371,9 +382,15 @@ class MistralLatentMoE(nn.Module):
+             assert bias_space == "score", f"{bias_space=} needs sigmoid scores"
+             score_bias, routing_function = self.router_biases, None
+ 
++        moe_topk_env = int(os.environ.get("VLLM_ML5_MOE_TOPK", "0"))
++        effective_top_k = (
++            min(config.num_experts_per_tok, moe_topk_env)
++            if moe_topk_env > 0
++            else config.num_experts_per_tok
++        )
+         self.experts = FusedMoEFactory(
+             num_experts=num_experts,
+-            top_k=config.num_experts_per_tok,
++            top_k=effective_top_k,
+             hidden_size=latent_size,
+             intermediate_size=config.moe_intermediate_size,
+             renormalize=getattr(config, "norm_topk_prob", True),

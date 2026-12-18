@@ -1,0 +1,5 @@
+csrc/build
+csrc/*.egg-info
+csrc/spark_sm121_ops/*.so
+csrc/spark_sm121_ops/__pycache__
+results

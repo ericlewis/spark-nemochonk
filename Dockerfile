@@ -1,0 +1,33 @@
+FROM nemochonk-vllm:preview
+
+RUN pip install --no-cache-dir --no-deps tilelang==0.1.16 && \
+    git clone https://github.com/christopherowen/dgx-spark-networking.git /tmp/sparknet && \
+    cd /tmp/sparknet && \
+    git checkout b01f350d061a6434c2186df73fa568ab4a9e4aa0 && \
+    git config user.email "spark@local" && git config user.name "Spark"
+
+COPY patches/sparknet/ /tmp/patches/sparknet/
+RUN cd /tmp/sparknet && \
+    git apply /tmp/patches/sparknet/0001-roce-proxy-event-driven-futex-wakeup.patch && \
+    git apply /tmp/patches/sparknet/0002-roce-proxy-poll-busy-mode-for-large-prefill.patch && \
+    pip install --no-cache-dir --no-deps --no-build-isolation . && \
+    rm -rf /tmp/sparknet /tmp/patches/sparknet
+
+COPY patches/vllm/ /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0001-sparknet-oneshot-collectives.patch && \
+    git apply /tmp/patches/vllm/0002-ml5-online-fp8-trunk.patch && \
+    git apply /tmp/patches/vllm/0003-custom-op-fill-defaults-one-read.patch && \
+    git apply /tmp/patches/vllm/0004-ml5-fp8-lmhead-fp32-logits.patch && \
+    git apply /tmp/patches/vllm/0005-ml5-online-fp8-w8a16.patch && \
+    git apply /tmp/patches/vllm/0006-ml5-sm121-fp8-gemv.patch && \
+    git apply /tmp/patches/vllm/0007-ml5-sm121-bf16-and-wideres.patch && \
+    git apply /tmp/patches/vllm/0008-ml5-online-4bit-humming.patch && \
+    git apply /tmp/patches/vllm/0009-ml5-shard-routed-up-proj-fuse-ar.patch && \
+    git apply /tmp/patches/vllm/0010-ml5-moe-topk-and-dynamic-pruning.patch && \
+    git apply /tmp/patches/vllm/0011-spec-lenient-rejection-delta.patch && \
+    git apply /tmp/patches/vllm/0012-ml5-fast-moe-act-fused-mtp-cg-and-warmup-peak.patch && \
+    rm -rf /tmp/patches
+
+COPY csrc/ /tmp/csrc/
+RUN cd /tmp/csrc && python3 setup.py install && rm -rf /tmp/csrc

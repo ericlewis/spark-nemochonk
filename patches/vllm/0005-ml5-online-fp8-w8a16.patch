@@ -1,0 +1,23 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+index d00b3ea..8e05608 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -577,7 +577,17 @@ class MistralBf16Mxfp4Mxfp8RoutedExpertsConfig(
+                     Fp8PtpcOnlineLinearMethod,
+                 )
+ 
+-                qm = Fp8PtpcOnlineLinearMethod()
++                w8a16 = os.environ.get("VLLM_ML5_ONLINE_FP8_W8A16") == "1"
++                if w8a16 and hasattr(layer, "input_size_per_partition") and hasattr(layer, "output_size_per_partition"):
++                    k_dim = getattr(layer, "input_size_per_partition", 0)
++                    n_dim = getattr(layer, "output_size_per_partition", 0)
++                    if k_dim % 128 != 0 or n_dim % 64 != 0:
++                        w8a16 = False
++                qm = (
++                    Fp8PtpcOnlineLinearMethod(activation_quant_key=None)
++                    if w8a16
++                    else Fp8PtpcOnlineLinearMethod()
++                )
+                 qm.out_dtype = qm.input_dtype
+                 return qm
+         if isinstance(layer, LinearBase | ParallelLMHead):

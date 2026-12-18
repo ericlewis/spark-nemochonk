@@ -1,0 +1,22 @@
+spark-nemochonk
+Copyright 2026 Eric Lewis
+
+This repository contains patches, SM 12.1 CUDA kernels, launch scripts, and
+evaluation tooling for running mistralai/NemoChonk-Flash-422B-A24B-Preview
+across four NVIDIA DGX Spark nodes (GB10, sm_121) over 200GbE RoCEv2 TP4.
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party attributions and upstream work:
+
+1. Mistral AI vLLM fork (Mistral5-NemoChonk-Preview, commit 16916ca8d880553d3fa46e40715654c1b6d2f2c3)
+   Apache License 2.0 — patches in patches/vllm/ apply against this tree.
+
+2. tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark (Apache License 2.0)
+   Patch 0012-ml5-fast-moe-act-fused-mtp-cg-and-warmup-peak.patch adapts the
+   exact BF16 clamped_relu2 Triton kernel, fused multi-step MTP CUDA graph update
+   (sparse_mqa.py), and prompt_logprob CHUNK_SIZE=128 warmup memory trim.
+
+3. christopherowen/spark-ds41f & christopherowen/dgx-spark-networking (0.6.0)
+   SparkNet one-shot RoCE collectives runtime (patches/sparknet/0001-0002),
+   one-shot collective integration (patches/vllm/0001), and _fill_defaults_one_read
+   (patches/vllm/0003).

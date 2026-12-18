@@ -1,0 +1,6 @@
+FROM nemochonk-vllm:fast-v1
+COPY patches/vllm/0003-custom-op-fill-defaults-one-read.patch patches/vllm/0004-ml5-fp8-lmhead-fp32-logits.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0003-custom-op-fill-defaults-one-read.patch && \
+    git apply /tmp/patches/vllm/0004-ml5-fp8-lmhead-fp32-logits.patch && \
+    rm -rf /tmp/patches

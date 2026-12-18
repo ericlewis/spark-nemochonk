@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NODES_CONF="${NODES_CONF:-${SCRIPT_DIR}/nodes.conf}"
+if [[ ! -f "$NODES_CONF" ]]; then
+  echo "Missing cluster config: ${NODES_CONF}" >&2
+  echo "Copy ${SCRIPT_DIR}/nodes.conf.example to ${SCRIPT_DIR}/nodes.conf and edit for your nodes." >&2
+  exit 2
+fi
+# shellcheck source=nodes.conf.example
+source "$NODES_CONF"
+
+IMAGE="${IMAGE:-nemochonk-vllm:fast-v6}"
+MODEL_DIR="${MODEL_DIR:-/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc}"
+HF_CACHE_DIR="${HF_CACHE_DIR:-${HOME}/.cache/huggingface}"
+CACHE_DIR="${CACHE_DIR:-${HOME}/.cache/spark-nemochonk}"
+ROCE_HCA="${ROCE_HCA:-rocep1s0f1,roceP2p1s0f1}"
+ROCE_SUBNETS="${ROCE_SUBNETS:-{\"rocep1s0f1\":\"192.168.100.0/24\",\"roceP2p1s0f1\":\"192.168.101.0/24\"}}"
+NCCL_IFNAME="${NCCL_IFNAME:-enp1s0f1np1}"
+
+MASTER_PORT="29501"
+MAX_MODEL_LEN=262144
+GPU_MEM_UTIL="0.78"
+FP8_TRUNK=0
+FP8_LMHEAD=0
+USE_SPARKNET=1
+BREAKABLE_CG=1
+MTP_DEPTH=3
+OPT_LEVEL=""
+MOE_BACKEND=""
+LINEAR_BACKEND=""
+IDLE_SPIN_MS=25
+FP8_W8A16=0
+COMPILE_MODE=""
+MARLIN_ATOMIC=0
+ENABLE_PROFILE=0
+SM121_GEMV=0
+SM121_BF16=0
+SM121_WIDERES=0
+TRUNK_4BIT=""
+LMHEAD_4BIT=""
+SHARD_ROUTED_UP=0
+HUMMING_MOE_GEMM=""
+DRAFT_METHOD=""
+REJECT_METHOD=""
+FLY_WINDOW=""
+FLY_THRESHOLD=""
+MOE_TOPK=0
+MOE_MIN_P="0.0"
+MOE_MIN_K=2
+LENIENT_DELTA="0.0"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --fp8-trunk) FP8_TRUNK=1; shift ;;
+    --fp8-lmhead) FP8_LMHEAD=1; shift ;;
+    --no-sparknet) USE_SPARKNET=0; shift ;;
+    --no-breakable-cg) BREAKABLE_CG=0; shift ;;
+    --mtp-depth) MTP_DEPTH="$2"; shift 2 ;;
+    --image) IMAGE="$2"; shift 2 ;;
+    --model-dir) MODEL_DIR="$2"; shift 2 ;;
+    --max-model-len) MAX_MODEL_LEN="$2"; shift 2 ;;
+    --gpu-memory-utilization) GPU_MEM_UTIL="$2"; shift 2 ;;
+    --opt-level) OPT_LEVEL="$2"; shift 2 ;;
+    --moe-backend) MOE_BACKEND="$2"; shift 2 ;;
+    --linear-backend) LINEAR_BACKEND="$2"; shift 2 ;;
+    --idle-spin-ms) IDLE_SPIN_MS="$2"; shift 2 ;;
+    --w8a16) FP8_W8A16=1; shift ;;
+    --compile-mode) COMPILE_MODE="$2"; shift 2 ;;
+    --marlin-atomic) MARLIN_ATOMIC=1; shift ;;
+    --profile) ENABLE_PROFILE=1; shift ;;
+    --sm121-gemv) SM121_GEMV=1; shift ;;
+    --sm121-bf16) SM121_BF16=1; shift ;;
+    --sm121-wideres) SM121_WIDERES=1; shift ;;
+    --sm121-all) SM121_GEMV=1; SM121_BF16=1; SM121_WIDERES=1; shift ;;
+    --trunk-4bit) TRUNK_4BIT="$2"; shift 2 ;;
+    --lmhead-4bit) LMHEAD_4BIT="$2"; shift 2 ;;
+    --shard-routed-up) SHARD_ROUTED_UP=1; shift ;;
+    --humming-moe-gemm) HUMMING_MOE_GEMM="$2"; shift 2 ;;
+    --draft-method) DRAFT_METHOD="$2"; shift 2 ;;
+    --reject-method) REJECT_METHOD="$2"; shift 2 ;;
+    --fly-window) FLY_WINDOW="$2"; shift 2 ;;
+    --fly-threshold) FLY_THRESHOLD="$2"; shift 2 ;;
+    --moe-topk) MOE_TOPK="$2"; shift 2 ;;
+    --moe-min-p) MOE_MIN_P="$2"; shift 2 ;;
+    --moe-min-k) MOE_MIN_K="$2"; shift 2 ;;
+    --lenient-delta) LENIENT_DELTA="$2"; shift 2 ;;
+    *) echo "Unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+# Derive MASTER_ADDR from rank 0 entry in NODES
+IFS=: read -r _r0 _h0 MASTER_ADDR _role0 _tgt0 <<< "${NODES[0]}"
+
+run_on_node() {
+  local target="$1"
+  local cmd="$2"
+  if [[ "$target" == "local" ]]; then
+    bash -c "$cmd"
+  else
+    ssh -o BatchMode=yes "$target" "$cmd"
+  fi
+}
+
+if [[ ( -n "$TRUNK_4BIT" || -n "$LMHEAD_4BIT" ) && -z "$LINEAR_BACKEND" ]]; then
+  LINEAR_BACKEND="humming"
+fi
+if [[ "$FP8_W8A16" -eq 1 && -z "$LINEAR_BACKEND" ]]; then
+  LINEAR_BACKEND="marlin"
+fi
+CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}"
+
+echo "Stopping any prior nemochonk-vllm containers (cache tag: ${CACHE_TAG})..."
+for entry in "${NODES[@]}"; do
+  IFS=: read -r rank host ip role target <<< "$entry"
+  target="${target:-${SSH_USER:-$USER}@${ip}}"
+  run_on_node "$target" "docker rm -f nemochonk-vllm >/dev/null 2>&1 || true; mkdir -p ${CACHE_DIR}/sparknet ${CACHE_DIR}/prof ${CACHE_DIR}/vllm_${CACHE_TAG} && rm -f ${CACHE_DIR}/prof/*" &
+done
+wait
+
+for entry in "${NODES[@]}"; do
+  IFS=: read -r rank host ip role target <<< "$entry"
+  target="${target:-${SSH_USER:-$USER}@${ip}}"
+  EXTRA_ENV=(
+    -e "VLLM_ML5_ONLINE_FP8_TRUNK=${FP8_TRUNK}"
+    -e "VLLM_ML5_ONLINE_FP8_LMHEAD=${FP8_LMHEAD}"
+    -e "VLLM_ML5_ONLINE_FP8_W8A16=${FP8_W8A16}"
+    -e "VLLM_MARLIN_USE_ATOMIC_ADD=${MARLIN_ATOMIC}"
+    -e "VLLM_ML5_SM121_GEMV=${SM121_GEMV}"
+    -e "VLLM_ML5_SM121_BF16_GEMV=${SM121_BF16}"
+    -e "VLLM_ML5_SM121_WIDERES=${SM121_WIDERES}"
+    -e "VLLM_ML5_ONLINE_4BIT_TRUNK=${TRUNK_4BIT}"
+    -e "VLLM_ML5_ONLINE_4BIT_LMHEAD=${LMHEAD_4BIT}"
+    -e "VLLM_ML5_SHARD_ROUTED_UP=${SHARD_ROUTED_UP}"
+    -e "VLLM_ML5_MOE_TOPK=${MOE_TOPK}"
+    -e "VLLM_ML5_MOE_MIN_P=${MOE_MIN_P}"
+    -e "VLLM_ML5_MOE_MIN_K=${MOE_MIN_K}"
+    -e "VLLM_SPEC_LENIENT_DELTA=${LENIENT_DELTA}"
+    -e "VLLM_CACHE_ROOT=/cache/vllm_${CACHE_TAG}"
+  )
+  if [[ -n "$HUMMING_MOE_GEMM" ]]; then
+    EXTRA_ENV+=(-e "VLLM_HUMMING_MOE_GEMM_TYPE=${HUMMING_MOE_GEMM}")
+  fi
+  if [[ "$BREAKABLE_CG" -eq 0 ]]; then
+    EXTRA_ENV+=(-e VLLM_USE_BREAKABLE_CUDAGRAPH=0)
+  fi
+  EXTRA_ARGS=()
+  if [[ "$role" == "head" ]]; then
+    EXTRA_ARGS+=(--host 0.0.0.0 --port 8000)
+  else
+    EXTRA_ARGS+=(--headless)
+  fi
+  if [[ "$MTP_DEPTH" -gt 0 ]]; then
+    SPEC_CFG="{\"method\": \"mtp\", \"num_speculative_tokens\": ${MTP_DEPTH}"
+    if [[ -n "$DRAFT_METHOD" ]]; then
+      SPEC_CFG+=", \"draft_sample_method\": \"${DRAFT_METHOD}\""
+    fi
+    if [[ -n "$REJECT_METHOD" ]]; then
+      SPEC_CFG+=", \"rejection_sample_method\": \"${REJECT_METHOD}\""
+    fi
+    if [[ -n "$FLY_WINDOW" ]]; then
+      SPEC_CFG+=", \"fly_window_size\": ${FLY_WINDOW}"
+    fi
+    if [[ -n "$FLY_THRESHOLD" ]]; then
+      SPEC_CFG+=", \"fly_entropy_threshold\": ${FLY_THRESHOLD}"
+    fi
+    SPEC_CFG+="}"
+    EXTRA_ARGS+=(--speculative-config "$SPEC_CFG")
+  fi
+  if [[ -n "$OPT_LEVEL" ]]; then
+    EXTRA_ARGS+=(--optimization-level "$OPT_LEVEL")
+  fi
+  if [[ -n "$MOE_BACKEND" ]]; then
+    EXTRA_ARGS+=(--moe-backend "$MOE_BACKEND")
+  fi
+  if [[ -n "$LINEAR_BACKEND" ]]; then
+    EXTRA_ARGS+=(--linear-backend "$LINEAR_BACKEND")
+  fi
+  if [[ -n "$COMPILE_MODE" ]]; then
+    EXTRA_ARGS+=(--compilation-config "{\"mode\": ${COMPILE_MODE}}")
+  fi
+  if [[ "$ENABLE_PROFILE" -eq 1 ]]; then
+    EXTRA_ARGS+=(--profiler-config "{\"profiler\": \"torch\", \"torch_profiler_dir\": \"/cache/prof\", \"torch_profiler_with_stack\": false, \"torch_profiler_dump_cuda_time_total\": true}")
+  fi
+  if [[ "$USE_SPARKNET" -eq 1 ]]; then
+    EXTRA_ENV+=(
+      -e "SPARKNET_ROCE_HCA=${ROCE_HCA}"
+      -e "SPARKNET_ROCE_SUBNETS=${ROCE_SUBNETS}"
+      -e SPARKNET_ROCE_TRAFFIC_CLASS=106
+      -e SPARKNET_ROCE_TOPOLOGY=direct
+      -e SPARKNET_ROCE_ALLREDUCE_CAPACITY_BYTES=2097152
+      -e SPARKNET_ROCE_ALLREDUCE_DISPATCH_MAX_BYTES=2097152
+      -e SPARKNET_ROCE_ALLGATHER_MAX_BYTES=4194304
+      -e SPARKNET_ROCE_MAX_COLLECTIVE_BYTES=4194304
+      -e SPARKNET_ROCE_HOST_WAKE=0
+      -e "SPARKNET_ROCE_IDLE_SPIN_MS=${IDLE_SPIN_MS}"
+      -e SPARKNET_ROCE_PROXY_CPU=big
+      -e SPARKNET_ROCE_PREFILL_POLL_BUSY=1
+      -e SPARKNET_ROCE_TIMEOUT_MS=10000
+      -e SPARKNET_ROCE_CACHE_DIR=/cache/sparknet
+    )
+  else
+    EXTRA_ARGS+=(--disable-custom-all-reduce)
+  fi
+
+  CMD=(
+    docker run -d --name nemochonk-vllm
+    --network host --ipc host --gpus all
+    --device /dev/infiniband:/dev/infiniband:rwm
+    --cap-add IPC_LOCK
+    --ulimit core=0 --ulimit memlock=-1:-1 --ulimit stack=67108864:67108864 --ulimit nofile=1048576:1048576
+    --security-opt seccomp=unconfined --security-opt label=disable
+    -v "${HF_CACHE_DIR}:/root/.cache/huggingface:ro"
+    -v "${CACHE_DIR}:/cache"
+    -e "VLLM_HOST_IP=${ip}"
+    -e VLLM_MISTRAL_FUSED_AR_WIDE_RESIDUAL=0
+    -e VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
+    -e VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=900
+    -e VLLM_ENGINE_READY_TIMEOUT_S=3600
+    -e VLLM_NO_USAGE_STATS=1
+    -e DO_NOT_TRACK=1
+    -e HF_HUB_OFFLINE=1
+    -e TRANSFORMERS_OFFLINE=1
+    -e SAFETENSORS_FAST_GPU=1
+    -e CUDA_DEVICE_MAX_CONNECTIONS=32
+    -e PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.6
+    -e MALLOC_ARENA_MAX=2
+    -e MALLOC_MMAP_THRESHOLD_=1048576
+    -e OMP_NUM_THREADS=1
+    -e TILELANG_CACHE_DIR=/cache/tilelang
+    -e XDG_CACHE_HOME=/cache/xdg
+    -e CUDA_CACHE_MAXSIZE=4294967296
+    -e NCCL_NET=IB
+    -e NCCL_NET_PLUGIN=none
+    -e NCCL_IB_DISABLE=0
+    -e "NCCL_IB_HCA==${ROCE_HCA}"
+    -e "NCCL_SOCKET_IFNAME==${NCCL_IFNAME}"
+    -e "GLOO_SOCKET_IFNAME=${NCCL_IFNAME}"
+    -e "TP_SOCKET_IFNAME=${NCCL_IFNAME}"
+    -e NCCL_IB_ROCE_VERSION_NUM=2
+    -e NCCL_IB_TC=106
+    -e NCCL_IB_MERGE_NICS=1
+    -e NCCL_IB_SUBNET_AWARE_ROUTING=1
+    -e NCCL_CROSS_NIC=1
+    -e NCCL_CUMEM_ENABLE=0
+    -e NCCL_P2P_DISABLE=1
+    -e NCCL_SHM_DISABLE=1
+    -e NCCL_IB_ADDR_FAMILY=AF_INET
+    -e NCCL_COLLNET_ENABLE=0
+    -e NCCL_NVLS_ENABLE=0
+    -e NCCL_MNNVL_ENABLE=0
+    -e NCCL_GIN_ENABLE=0
+    -e NCCL_RMA_DISABLE=1
+    -e NCCL_PAT_ENABLE=0
+    -e NCCL_IGNORE_CPU_AFFINITY=1
+    -e "NCCL_PROTO=^LL128"
+    -e NCCL_BUFFSIZE=2097152
+    -e NCCL_DEBUG=WARN
+    -e NCCL_DEBUG_SUBSYS=INIT
+    -e TORCH_NCCL_ASYNC_ERROR_HANDLING=1
+    "${EXTRA_ENV[@]}"
+    --entrypoint vllm
+    "$IMAGE"
+    serve "$MODEL_DIR"
+    --served-model-name mistralai/NemoChonk-Flash-422B-A24B-Preview
+    --tokenizer-mode mistral
+    --config-format mistral
+    --load-format mistral
+    --tensor-parallel-size 4
+    --nnodes 4
+    --node-rank "$rank"
+    --master-addr "$MASTER_ADDR"
+    --master-port "$MASTER_PORT"
+    --distributed-executor-backend mp
+    --reasoning-parser mistral
+    --tool-call-parser mistral
+    --enable-auto-tool-choice
+    --max-model-len "$MAX_MODEL_LEN"
+    --max-num-seqs 32
+    --max-num-batched-tokens 8192
+    --gpu-memory-utilization "$GPU_MEM_UTIL"
+    "${EXTRA_ARGS[@]}"
+  )
+
+  REMOTE_CMD=$(printf "%q " "${CMD[@]}")
+  echo "Launching rank=$rank on $host ($ip, $role, sparknet=$USE_SPARKNET, fp8_trunk=$FP8_TRUNK, mtp=$MTP_DEPTH)..."
+  run_on_node "$target" "$REMOTE_CMD" &
+done
+wait
+echo "All 4 containers started."

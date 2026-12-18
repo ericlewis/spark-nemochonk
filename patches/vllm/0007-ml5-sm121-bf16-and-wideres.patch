@@ -1,0 +1,159 @@
+diff --git a/vllm/model_executor/layers/fused_moe/router/gate_linear.py b/vllm/model_executor/layers/fused_moe/router/gate_linear.py
+index ffac461..072a9d1 100644
+--- a/vllm/model_executor/layers/fused_moe/router/gate_linear.py
++++ b/vllm/model_executor/layers/fused_moe/router/gate_linear.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ from functools import cache
+ 
++import os
+ import torch
+ from torch.nn.parameter import Parameter
+ 
+@@ -90,10 +91,17 @@ class GateLinear(ReplicatedLinear):
+             and not bias
+             and not batch_invariant
+         )
++        sm121_bf16_env = (
++            current_platform.is_cuda()
++            and current_platform.is_device_capability_family(120)
++            and os.environ.get("VLLM_ML5_SM121_BF16_GEMV") == "1"
++            and not bias
++            and not batch_invariant
++        )
+ 
+         # If fp32 compute is required and no specialized kernel is available,
+         # store weights in fp32 so the fallback linear path computes in fp32.
+-        if force_fp32_compute and not can_use_specialized_kernels:
++        if force_fp32_compute and not can_use_specialized_kernels and not sm121_bf16_env:
+             params_dtype = torch.float32
+ 
+         super().__init__(
+@@ -116,6 +124,7 @@ class GateLinear(ReplicatedLinear):
+         can_use_specialized_kernels &= self.is_unquantized
+ 
+         self.allow_specialized_router_gemm = can_use_specialized_kernels
++        self.allow_sm121_bf16_gemm = sm121_bf16_env and self.is_unquantized and self.weight.dtype == torch.bfloat16
+ 
+         # fp32 specialized kernel eligibility (exact dims, fp32 weight)
+         self.allow_fp32_router_gemm = (
+@@ -302,6 +311,10 @@ class GateLinear(ReplicatedLinear):
+     def forward(
+         self, x: torch.Tensor
+     ) -> torch.Tensor | tuple[torch.Tensor, Parameter | None]:
++        if self.allow_sm121_bf16_gemm and x.dtype == torch.bfloat16:
++            import spark_sm121_ops  # noqa: F401
++
++            return self._return(torch.ops.spark_sm121.bf16_linear_fp32(x, self.weight))
+         # Tier 1: cuteDSL ll_bf16_gemm (SM90+, bf16 in, fp32 out,
+         # any dims w/ K divisible by 8)
+         if (
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/gdp.py b/vllm/models/mistral/mistral_large5/nvidia/gdp.py
+index da61d1d..f05a36a 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/gdp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/gdp.py
+@@ -1125,6 +1125,16 @@ class MistralGDPAttention(GatedDeltaNetAttention):
+                 f"Expected an unquantized decay/beta weight, got {type(weight)}"
+             )
+             return _ll_bf16_linear(hidden_states, weight, LL_BF16_DISPATCH_MAX_TOKENS)
++        if (
++            os.environ.get("VLLM_ML5_SM121_BF16_GEMV") == "1"
++            and hidden_states.dtype == torch.bfloat16
++            and not isinstance(self.w_decay_beta, BaseLayerWithLoRA)
++        ):
++            import spark_sm121_ops  # noqa: F401
++
++            return torch.ops.spark_sm121.bf16_linear_bf16(
++                hidden_states, self.w_decay_beta.weight
++            )
+         decay_beta, _ = self.w_decay_beta(hidden_states)
+         return decay_beta
+ 
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/indexer.py b/vllm/models/mistral/mistral_large5/nvidia/indexer.py
+index 716b516..fea72a5 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/indexer.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/indexer.py
+@@ -5,6 +5,7 @@
+ import math
+ from typing import Any
+ 
++import os
+ import torch
+ import torch.nn.functional as F
+ from torch import nn
+@@ -656,9 +657,23 @@ class MistralLarge5Indexer(nn.Module):
+ 
+     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+         q_in = self.q_input_norm(hidden_states)
+-        q, _ = self.wq_b(q_in)
++        use_sm121_idx = (
++            os.environ.get("VLLM_ML5_SM121_BF16_GEMV") == "1"
++            and hidden_states.dtype == torch.bfloat16
++            and isinstance(getattr(self.wq_b, "weight", None), torch.Tensor)
++            and isinstance(getattr(self.wk_weights_proj, "weight", None), torch.Tensor)
++        )
++        if use_sm121_idx:
++            import spark_sm121_ops  # noqa: F401
++
++            q = torch.ops.spark_sm121.bf16_linear_bf16(q_in, self.wq_b.weight)
++            kw = torch.ops.spark_sm121.bf16_linear_bf16(
++                hidden_states, self.wk_weights_proj.weight
++            )
++        else:
++            q, _ = self.wq_b(q_in)
++            kw, _ = self.wk_weights_proj(hidden_states)
+         q = q.view(-1, self.n_heads, self.head_dim)
+-        kw, _ = self.wk_weights_proj(hidden_states)
+         k, weights = kw.split([self.head_dim, self.n_heads], dim=-1)
+ 
+         if self.use_fused_fp8:
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/wide_residual.py b/vllm/models/mistral/mistral_large5/nvidia/wide_residual.py
+index 6de4d2b..5b6759a 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/wide_residual.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/wide_residual.py
+@@ -4,6 +4,7 @@
+ 
+ from typing import NamedTuple, Protocol
+ 
++import os
+ import torch
+ from torch import nn
+ 
+@@ -379,6 +380,37 @@ def _fused_wide_write_read_rms_norm(
+         if quantize2
+         else num_tokens
+     )
++    if (
++        os.environ.get("VLLM_ML5_SM121_WIDERES") == "1"
++        and not quantize
++        and not quantize2
++        and 0 < num_tokens <= 16
++        and num_streams == 3
++        and hidden_size <= 6144
++        and streams.dtype == torch.bfloat16
++        and weight.dtype == torch.bfloat16
++    ):
++        import spark_sm121_ops  # noqa: F401
++
++        ns, o1, o2 = torch.ops.spark_sm121.wide_read_rms_norm(
++            streams,
++            update if write else None,
++            extra_update,
++            write_logit if write else None,
++            retention_logit if write else None,
++            float(max_forget),
++            read_logit,
++            weight,
++            float(eps),
++            bool(store_normed),
++            read_logit2 if read2 else None,
++            weight2 if read2 else None,
++            float(eps2),
++            bool(store_normed2),
++        )
++        empty = streams.new_empty((0,), dtype=torch.uint8)
++        empty_q = streams.new_empty((0,), dtype=torch.float8_e4m3fn)
++        return (ns, o1, empty_q, empty, o2, empty_q, empty)
+     block_size = triton.next_power_of_2(hidden_size)
+     _fused_wide_read_rms_norm_kernel[(num_rows,)](
+         streams,

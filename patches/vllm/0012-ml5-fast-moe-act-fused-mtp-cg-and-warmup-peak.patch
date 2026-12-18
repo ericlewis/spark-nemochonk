@@ -1,0 +1,140 @@
+diff --git a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+index e004ad9..15269e5 100644
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+@@ -1015,13 +1015,40 @@ class HummingIndexedExperts(HummingExpertsBase):
+             **moe_kwargs1,
+         )
+ 
+-        inputs, input_scale, input_scale_2 = self.process_input(
+-            "w2",
+-            inputs=buffers["gate_up_output"],
+-            quanted_input=buffers["quanted_down_input"],
+-            activation=activation,
+-            scatter_idx=scatter_idx,
+-        )
++        import os
++
++        w2_cfg = self.humming_configs["w2"]
++        if (
++            activation == MoEActivation.CLAMPED_RELU2_NO_MUL
++            and not w2_cfg.input_quant_mode.should_quantize
++            and scatter_idx is None
++            and getattr(self.quant_config, "w2_hadamard_block_size", None) in (None, 1)
++            and self.activation_config is not None
++            and self.activation_config.activation_clamped_relu2_limit is not None
++            and buffers["gate_up_output"].dtype == torch.bfloat16
++            and buffers["quanted_down_input"].dtype == torch.bfloat16
++            and os.environ.get("VLLM_ML5_FAST_MOE_ACT", "1").lower() in ("1", "true")
++        ):
++            from vllm.models.mistral.mistral_large5.nvidia.mlp import (
++                _clamped_relu2_bf16_exact_into,
++            )
++
++            inputs = buffers["quanted_down_input"]
++            _clamped_relu2_bf16_exact_into(
++                buffers["gate_up_output"],
++                inputs,
++                float(self.activation_config.activation_clamped_relu2_limit),
++            )
++            input_scale = None
++            input_scale_2 = None
++        else:
++            inputs, input_scale, input_scale_2 = self.process_input(
++                "w2",
++                inputs=buffers["gate_up_output"],
++                quanted_input=buffers["quanted_down_input"],
++                activation=activation,
++                scatter_idx=scatter_idx,
++            )
+ 
+         self.humming_forward(
+             "w2",
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mlp.py b/vllm/models/mistral/mistral_large5/nvidia/mlp.py
+index dfa06b1..5286058 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mlp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mlp.py
+@@ -69,6 +69,47 @@ direct_register_custom_op(
+ )
+ 
+ 
++@triton.jit
++def _clamped_relu2_bf16_exact_kernel(
++    x_ptr: tl.tensor,
++    out_ptr: tl.tensor,
++    num_elements: tl.tensor,
++    clamp_scale: tl.tensor,
++    inv_clamp_scale: tl.tensor,
++    BLOCK_SIZE: tl.constexpr,
++    launch_pdl: tl.constexpr,
++) -> None:
++    offsets = tl.program_id(0).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
++    mask = offsets < num_elements
++    if launch_pdl:
++        tl.extra.cuda.gdc_wait()
++        tl.extra.cuda.gdc_launch_dependents()
++    x = tl.load(x_ptr + offsets, mask=mask).to(tl.float32)
++    clamped = (clamp_scale * tldevice.tanh(x * inv_clamp_scale)).to(tl.bfloat16).to(tl.float32)
++    relu = tl.maximum(0.0, clamped, tl.PropagateNan.ALL)
++    tl.store(out_ptr + offsets, (relu * relu).to(tl.bfloat16), mask=mask)
++
++
++def _clamped_relu2_bf16_exact_into(
++    hidden_states: torch.Tensor, out: torch.Tensor, clamp_scale: float
++) -> None:
++    assert hidden_states.is_contiguous() and out.is_contiguous()
++    num_elements = hidden_states.numel()
++    if num_elements == 0:
++        return
++    block_size = 512
++    _clamped_relu2_bf16_exact_kernel[(triton.cdiv(num_elements, block_size),)](
++        hidden_states,
++        out,
++        num_elements,
++        clamp_scale,
++        1.0 / clamp_scale,
++        BLOCK_SIZE=block_size,
++        launch_pdl=current_platform.is_arch_support_pdl(),
++        num_warps=4,
++    )
++
++
+ class ClampedReLU2FeedForward(nn.Module):
+     """Non-gated MLP with tanh-clamped squared ReLU activation."""
+ 
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+index 6c6fcaf..765e184 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+@@ -282,6 +282,7 @@ class SparseMQAMetadataBuilder(AttentionMetadataBuilder[SparseMQAMetadata]):
+     ) -> None:
+         super().__init__(kv_cache_spec, layer_names, vllm_config, device)
+         self.dcp_size = vllm_config.parallel_config.decode_context_parallel_size
++        self.supports_draft_decode_metadata_update = self.dcp_size == 1
+         self.token_to_req_buffer = torch.empty(
+             vllm_config.scheduler_config.max_num_batched_tokens,
+             dtype=torch.int32,
+@@ -423,6 +424,10 @@ class SparseMQAMetadataBuilder(AttentionMetadataBuilder[SparseMQAMetadata]):
+             metadata, block_table=blk_table, slot_mapping=slot_mapping, prefill=prefill
+         )
+ 
++    def update_draft_decode_metadata(self, metadata: SparseMQAMetadata) -> None:
++        """Decode metadata reads GPU tensors updated in place across draft steps."""
++        return
++
+ 
+ class SparseMQAImpl(AttentionImpl[SparseMQAMetadata]):
+     supports_dcp: bool = True
+diff --git a/vllm/v1/worker/gpu/sample/prompt_logprob.py b/vllm/v1/worker/gpu/sample/prompt_logprob.py
+index c5d99ac..5da3e60 100644
+--- a/vllm/v1/worker/gpu/sample/prompt_logprob.py
++++ b/vllm/v1/worker/gpu/sample/prompt_logprob.py
+@@ -17,7 +17,7 @@ from vllm.v1.worker.gpu.sample.logprob import (
+     compute_topk_scores,
+ )
+ 
+-CHUNK_SIZE = 1024
++CHUNK_SIZE = 128
+ # Cap rows x k per torch.topk call, whose workspace grows with both (~5.5 GiB
+ # for 1024 rows at a 152k vocab). Only splits chunks when k is very large.
+ TOPK_MAX_ELEMENTS = 64 << 20

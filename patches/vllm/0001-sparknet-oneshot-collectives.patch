@@ -1,0 +1,167 @@
+diff --git a/vllm/distributed/device_communicators/cuda_communicator.py b/vllm/distributed/device_communicators/cuda_communicator.py
+index 6f898f8..ead2444 100644
+--- a/vllm/distributed/device_communicators/cuda_communicator.py
++++ b/vllm/distributed/device_communicators/cuda_communicator.py
+@@ -1,6 +1,8 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
++import os
++
+ import torch
+ from torch.distributed import ProcessGroup
+ 
+@@ -119,6 +121,37 @@ class CudaCommunicator(DeviceCommunicatorBase):
+         self.aiter_ar_comm: AiterCustomAllreduce | None = None
+         self.use_aiter_ag_rs: bool = False
+         self.use_aiter_tp_all_gather: bool = False
++        self.roce_ar_comm = None
++        self._roce_policy = False
++        if (
++            unique_name.split(":")[0] == "tp"
++            and self.world_size > 1
++            and use_custom_allreduce
++            and os.environ.get("SPARKNET_ROCE_HCA")
++            and current_platform.is_cuda()
++            and not current_platform.is_rocm()
++        ):
++            from sparknet.integration.vllm import SparknetOneShotAllReduce
++            from vllm.distributed.parallel_state import in_the_same_node_as
++
++            roce_comm = SparknetOneShotAllReduce(
++                group=self.cpu_group,
++                device_group=self.device_group,
++                device=self.device,
++                global_ranks=self.ranks,
++                nccl_available=(
++                    self.pynccl_comm is not None and not self.pynccl_comm.disabled
++                ),
++                in_the_same_node=in_the_same_node_as(self.cpu_group, source_rank=0),
++            )
++            if not roce_comm.disabled:
++                self.roce_ar_comm = roce_comm
++                self._roce_policy = True
++                use_custom_allreduce = self.use_custom_allreduce = False
++                use_torch_symm_mem = self.use_torch_symm_mem = False
++                self.use_flashinfer_allreduce = False
++                self.use_flashinfer_pcie_ipc_allreduce = False
++                self.use_aiter_allreduce = False
+ 
+         # cuMem graph buffers cannot be IPC-registered; capture copies them instead.
+         config = get_current_vllm_config_or_none()
+@@ -377,6 +410,8 @@ class CudaCommunicator(DeviceCommunicatorBase):
+             enabled_ar_backends.append("AITER_CUSTOM")
+         if self.ca_comm is not None and not self.ca_comm.disabled:
+             enabled_ar_backends.append("CUSTOM")
++        if self.roce_ar_comm is not None and not self.roce_ar_comm.disabled:
++            enabled_ar_backends.append("SPARKNET_ONESHOT")
+         if self.symm_mem_comm is not None and not self.symm_mem_comm.disabled:
+             enabled_ar_backends.append("SYMM_MEM")
+         if self.pynccl_comm is not None and not self.pynccl_comm.disabled:
+@@ -396,6 +431,15 @@ class CudaCommunicator(DeviceCommunicatorBase):
+         return self.pynccl_comm is not None and not self.pynccl_comm.disabled
+ 
+     def all_reduce(self, input_):
++        roce_comm = getattr(self, "roce_ar_comm", None)
++        if (
++            roce_comm is not None
++            and not roce_comm.disabled
++            and roce_comm.should_custom_ar(input_)
++        ):
++            out = roce_comm.custom_all_reduce(input_)
++            assert out is not None
++            return out
+         fi_ar_comm = self.fi_ar_comm
+         use_fi_ar = (
+             fi_ar_comm is not None
+@@ -500,6 +544,13 @@ class CudaCommunicator(DeviceCommunicatorBase):
+         # gather-before-GEMM uses dim=0 with tp-aligned (uniform) shards.
+         if dim < 0:
+             dim += input_.dim()
++        roce_comm = getattr(self, "roce_ar_comm", None)
++        if (
++            roce_comm is not None
++            and not roce_comm.disabled
++            and roce_comm.should_all_gather(input_, dim)
++        ):
++            return roce_comm.all_gather(input_, dim)
+         if dim == 0 and should_nccl_symm_mem_ag_rs():
+             return self._all_gather_symm_mem(input_.contiguous())
+ 
+@@ -570,6 +621,17 @@ class CudaCommunicator(DeviceCommunicatorBase):
+         if dim < 0:
+             # Convert negative dim to positive.
+             dim += input_.dim()
++        roce_ar_comm = getattr(self, "roce_ar_comm", None)
++        should_rs = getattr(roce_ar_comm, "should_reduce_scatter", None)
++        rs = getattr(roce_ar_comm, "reduce_scatter", None)
++        if (
++            roce_ar_comm is not None
++            and not roce_ar_comm.disabled
++            and should_rs is not None
++            and should_rs(input_, dim)
++        ):
++            assert rs is not None
++            return rs(input_, dim)
+ 
+         # Note: This will produce an incorrect answer if we don't make
+         # the input_tensor contiguous. Possible bug in reduce_scatter_tensor?
+diff --git a/vllm/distributed/parallel_state.py b/vllm/distributed/parallel_state.py
+index feed1f5..6e040a2 100644
+--- a/vllm/distributed/parallel_state.py
++++ b/vllm/distributed/parallel_state.py
+@@ -706,6 +706,7 @@ class GroupCoordinator:
+         maybe_ca_context = nullcontext()
+         maybe_fi_pcie_ipc_context: AbstractContextManager[Any] = nullcontext()
+         maybe_aiter_ar_context = nullcontext()
++        maybe_roce_context: AbstractContextManager[Any] = nullcontext()
+         from vllm.distributed.device_communicators.cuda_communicator import (
+             CudaCommunicator,
+         )
+@@ -730,6 +731,9 @@ class GroupCoordinator:
+             aiter_ar_comm = getattr(self.device_communicator, "aiter_ar_comm", None)
+             if aiter_ar_comm is not None:
+                 maybe_aiter_ar_context = aiter_ar_comm.capture()
++            roce_ar_comm = getattr(self.device_communicator, "roce_ar_comm", None)
++            if roce_ar_comm is not None and not roce_ar_comm.disabled:
++                maybe_roce_context = roce_ar_comm.capture(stream)
+ 
+         # ensure all initialization operations complete before attempting to
+         # capture the graph on another stream
+@@ -742,6 +746,7 @@ class GroupCoordinator:
+             maybe_ca_context,
+             maybe_fi_pcie_ipc_context,
+             maybe_aiter_ar_context,
++            maybe_roce_context,
+         ):
+             yield graph_capture_context
+ 
+diff --git a/vllm/v1/worker/gpu_worker.py b/vllm/v1/worker/gpu_worker.py
+index e3544e3..d8de745 100644
+--- a/vllm/v1/worker/gpu_worker.py
++++ b/vllm/v1/worker/gpu_worker.py
+@@ -1364,6 +1364,12 @@ class Worker(WorkerBase):
+             mode=self.observability_config.jit_monitor_mode,
+             verbose=self.observability_config.jit_monitor_verbose,
+         )
++        import sys
++
++        if "sparknet.oneshot" in sys.modules:
++            sys.modules["sparknet.oneshot"].freeze_kernel_resolution(
++                "vLLM warm-up is complete"
++            )
+ 
+     def _get_cudagraph_capture_context(self) -> AbstractContextManager[None]:
+         """Let the configured profiler observe CUDA graph capture."""
+@@ -1566,6 +1572,11 @@ class Worker(WorkerBase):
+         if self._pp_transport is not None:
+             self._pp_transport.wait_sends()
+ 
++        import sys
++
++        sn = sys.modules.get("sparknet.oneshot")
++        if sn is not None and hasattr(sn, "wake_proxies"):
++            sn.wake_proxies()
+         intermediate_tensors = None
+         forward_pass = scheduler_output.total_num_scheduled_tokens > 0
+         if forward_pass and not get_pp_group().is_first_rank:

@@ -1,0 +1,107 @@
+diff --git a/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+index c9be95e..d655a5a 100644
+--- a/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+@@ -1,5 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++import os
++
+ import torch
+ 
+ from vllm.triton_utils import tl, tldevice, triton
+@@ -100,6 +102,25 @@ def _compute_global_residual_mass(
+         return prefix_joint_ratio * (1.0 - m_b)
+ 
+ 
++@triton.jit
++def _compute_global_target_max(
++    target_local_max_ptr,
++    target_local_max_stride,
++    logit_idx,
++    vocab_num_blocks,
++    PADDED_VOCAB_NUM_BLOCKS: tl.constexpr,
++):
++    blocks = tl.arange(0, PADDED_VOCAB_NUM_BLOCKS)
++    blocks_mask = blocks < vocab_num_blocks
++    local_max = tl.load(
++        target_local_max_ptr + logit_idx * target_local_max_stride + blocks,
++        mask=blocks_mask,
++        other=float("-inf"),
++    )
++    local_max = tl.where(local_max != local_max, float("-inf"), local_max)
++    return tl.max(local_max, axis=0)
++
++
+ @triton.jit
+ def _compute_global_target_argmax(
+     target_local_max_ptr,
+@@ -592,7 +613,9 @@ def _rejection_kernel(
+     SYNTHETIC_MODE: tl.constexpr,
+     USE_BLOCK_VERIFICATION: tl.constexpr,
+     FLY_WINDOW_SIZE: tl.constexpr,
++    USE_LENIENT: tl.constexpr,
+     draft_temp_ptr,
++    lenient_delta,
+ ):
+     req_idx = tl.program_id(0)
+     req_state_idx = tl.load(idx_mapping_ptr + req_idx).to(tl.int64)
+@@ -646,6 +669,24 @@ def _rejection_kernel(
+                 if SYNTHETIC_MODE:
+                     rate = tl.load(synthetic_conditional_rates_ptr + i)
+                     accepted = u < rate
++                elif USE_LENIENT:
++                    target_max_logit = _compute_global_target_max(
++                        target_local_max_ptr,
++                        target_local_max_stride,
++                        logit_idx,
++                        vocab_num_blocks,
++                        PADDED_VOCAB_NUM_BLOCKS,
++                    )
++                    draft_t_logit = tl.load(
++                        target_logits_ptr
++                        + logit_idx * target_logits_stride
++                        + draft_sampled,
++                        mask=is_valid_draft,
++                        other=float("-inf"),
++                    ).to(tl.float32)
++                    accepted = (target_argmax == draft_sampled) | (
++                        draft_t_logit >= (target_max_logit - lenient_delta)
++                    )
+                 else:
+                     accepted = target_argmax == draft_sampled
+                 accepted &= is_valid_draft
+@@ -689,7 +730,8 @@ def _rejection_kernel(
+                     h = tl.where(denom > 0.0, residual_mass / denom, 1.0)
+                 else:
+                     h = prefix_joint_ratio
+-                accepted_length = tl.where(u <= h, i + 1, accepted_length)
++                thresh = h * tl.exp(lenient_delta) if USE_LENIENT else h
++                accepted_length = tl.where(u <= thresh, i + 1, accepted_length)
+                 tl.store(sampled_ptr + req_idx * sampled_stride + i, draft_sampled)
+             else:
+                 # Speculative decoding (Leviathan et al., 2023): https://arxiv.org/abs/2211.17192
+@@ -730,7 +772,11 @@ def _rejection_kernel(
+                 else:
+                     # Probability ratio test: p(x) > u * q(x)
+                     # Equivalent log form: log_p(x) > log(u) + log_q(x)
+-                    accepted = target_logprob > tl.log(u) + draft_logprob
++                    accepted = (
++                        (target_logprob + lenient_delta) > (tl.log(u) + draft_logprob)
++                        if USE_LENIENT
++                        else target_logprob > tl.log(u) + draft_logprob
++                    )
+                 if FLY_WINDOW_SIZE > 0:
+                     accepted &= is_valid_draft
+                     can_defer = (
+@@ -1426,8 +1472,10 @@ def rejection_sample(
+         SYNTHETIC_MODE=synthetic_conditional_rates is not None,
+         USE_BLOCK_VERIFICATION=use_block_verification,
+         FLY_WINDOW_SIZE=fly_window_size,
++        USE_LENIENT=float(os.environ.get("VLLM_SPEC_LENIENT_DELTA", "0.0")) > 0.0,
+         num_warps=1,
+         draft_temp_ptr=draft_temperature,
++        lenient_delta=float(os.environ.get("VLLM_SPEC_LENIENT_DELTA", "0.0")),
+     )
+ 
+     # Resample the rejected/bonus tokens.

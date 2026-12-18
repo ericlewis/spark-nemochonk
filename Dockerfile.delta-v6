@@ -1,0 +1,7 @@
+FROM nemochonk-vllm:fast-v5
+COPY patches/vllm/0010-ml5-moe-topk-and-dynamic-pruning.patch patches/vllm/0011-spec-lenient-rejection-delta.patch patches/vllm/0012-ml5-fast-moe-act-fused-mtp-cg-and-warmup-peak.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0010-ml5-moe-topk-and-dynamic-pruning.patch && \
+    git apply /tmp/patches/vllm/0011-spec-lenient-rejection-delta.patch && \
+    git apply /tmp/patches/vllm/0012-ml5-fast-moe-act-fused-mtp-cg-and-warmup-peak.patch && \
+    rm -rf /tmp/patches

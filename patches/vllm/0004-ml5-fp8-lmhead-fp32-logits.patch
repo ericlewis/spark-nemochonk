@@ -1,0 +1,18 @@
+diff --git a/vllm/model_executor/layers/logits_processor.py b/vllm/model_executor/layers/logits_processor.py
+index 4be952a..7a135f5 100644
+--- a/vllm/model_executor/layers/logits_processor.py
++++ b/vllm/model_executor/layers/logits_processor.py
+@@ -155,10 +155,10 @@ class LogitsProcessor(PluggableLayer):
+         if not isinstance(
+             lm_head.quant_method, (UnquantizedEmbeddingMethod, UnquantizedLinearMethod)
+         ):
+-            raise ValueError(
+-                "A head_dtype different from the model dtype is only "
+-                "supported for an unquantized lm_head."
++            logits = lm_head.quant_method.apply(
++                lm_head, hidden_states, bias=embedding_bias
+             )
++            return logits.to(self.head_dtype)
+         if (
+             self.head_dtype == torch.float32
+             and (current_platform.is_cuda_alike() or current_platform.is_xpu())

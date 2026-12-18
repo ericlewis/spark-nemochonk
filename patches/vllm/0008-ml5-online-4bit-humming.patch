@@ -1,0 +1,123 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+index 6bef13b..2b36b80 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -559,42 +559,87 @@ class MistralBf16Mxfp4Mxfp8RoutedExpertsConfig(
+     def get_quant_method(
+         self, layer: torch.nn.Module, prefix: str
+     ) -> QuantizeMethodBase | None:
+-        if os.environ.get("VLLM_ML5_ONLINE_FP8_TRUNK") == "1":
+-            want_lm_head = os.environ.get("VLLM_ML5_ONLINE_FP8_LMHEAD") == "1"
+-            is_trunk_linear = (
+-                isinstance(layer, LinearBase)
+-                and not isinstance(layer, ParallelLMHead)
+-                and (
+-                    prefix.startswith("language_model.model.layers.")
+-                    or prefix.startswith("model.layers.")
++        trunk_4bit = os.environ.get("VLLM_ML5_ONLINE_4BIT_TRUNK", "").lower()
++        lmhead_4bit = os.environ.get("VLLM_ML5_ONLINE_4BIT_LMHEAD", "").lower()
++        want_fp8_trunk = os.environ.get("VLLM_ML5_ONLINE_FP8_TRUNK") == "1"
++        want_fp8_lmhead = os.environ.get("VLLM_ML5_ONLINE_FP8_LMHEAD") == "1"
++
++        is_trunk_linear = (
++            isinstance(layer, LinearBase)
++            and not isinstance(layer, ParallelLMHead)
++            and (
++                prefix.startswith("language_model.model.layers.")
++                or prefix.startswith("model.layers.")
++                or prefix == "model.eagle_linear"
++                or prefix.endswith(".eagle_linear")
++            )
++            and ".mlp.gate" not in prefix
++            and ".indexer." not in prefix
++        )
++        is_lm_head = isinstance(layer, ParallelLMHead)
++        k_dim = getattr(layer, "input_size_per_partition", 0) or getattr(layer, "input_size", 0)
++        n_dim = getattr(layer, "output_size_per_partition", 0) or getattr(layer, "output_size", 0)
++        aligned_4bit = k_dim > 0 and n_dim > 0 and (k_dim % 128 == 0) and (n_dim % 64 == 0)
++
++        if is_trunk_linear and trunk_4bit in ("nvfp4", "mxfp4") and aligned_4bit:
++            if trunk_4bit == "nvfp4":
++                from vllm.model_executor.layers.quantization.online.nvfp4 import (
++                    Nvfp4WeightOnlyOnlineLinearMethod,
+                 )
+-                and ".mlp.gate" not in prefix
+-                and ".indexer." not in prefix
++
++                return Nvfp4WeightOnlyOnlineLinearMethod()
++            from vllm.model_executor.layers.quantization.online.mxfp4 import (
++                Mxfp4OnlineLinearMethod,
+             )
+-            is_lm_head = want_lm_head and isinstance(layer, ParallelLMHead)
+-            if is_trunk_linear or is_lm_head:
++
++            return Mxfp4OnlineLinearMethod(activation_quant_key=None)
++
++        if is_lm_head:
++            if lmhead_4bit == "nvfp4" and aligned_4bit:
++                from vllm.model_executor.layers.quantization.online.nvfp4 import (
++                    Nvfp4WeightOnlyOnlineLinearMethod,
++                )
++
++                return Nvfp4WeightOnlyOnlineLinearMethod()
++            if lmhead_4bit == "mxfp4" and aligned_4bit:
++                from vllm.model_executor.layers.quantization.online.mxfp4 import (
++                    Mxfp4OnlineLinearMethod,
++                )
++
++                return Mxfp4OnlineLinearMethod(activation_quant_key=None)
++            if want_fp8_lmhead and trunk_4bit in ("nvfp4", "mxfp4"):
+                 from vllm.model_executor.layers.quantization.online.fp8 import (
+-                    Fp8PtpcOnlineLinearMethod,
+                     SparkSm121Fp8OnlineLinearMethod,
+                 )
+-                if os.environ.get("VLLM_ML5_SM121_GEMV") == "1":
+-                    sm = SparkSm121Fp8OnlineLinearMethod()
+-                    sm.out_dtype = sm.input_dtype
+-                    return sm
+-
+-                w8a16 = os.environ.get("VLLM_ML5_ONLINE_FP8_W8A16") == "1"
+-                if w8a16 and hasattr(layer, "input_size_per_partition") and hasattr(layer, "output_size_per_partition"):
+-                    k_dim = getattr(layer, "input_size_per_partition", 0)
+-                    n_dim = getattr(layer, "output_size_per_partition", 0)
+-                    if k_dim % 128 != 0 or n_dim % 64 != 0:
+-                        w8a16 = False
+-                qm = (
+-                    Fp8PtpcOnlineLinearMethod(activation_quant_key=None)
+-                    if w8a16
+-                    else Fp8PtpcOnlineLinearMethod()
+-                )
+-                qm.out_dtype = qm.input_dtype
+-                return qm
++
++                sm = SparkSm121Fp8OnlineLinearMethod()
++                sm.out_dtype = sm.input_dtype
++                return sm
++
++        if want_fp8_trunk and (
++            (is_trunk_linear and "eagle_linear" not in prefix)
++            or (want_fp8_lmhead and is_lm_head)
++        ):
++            from vllm.model_executor.layers.quantization.online.fp8 import (
++                Fp8PtpcOnlineLinearMethod,
++                SparkSm121Fp8OnlineLinearMethod,
++            )
++
++            if os.environ.get("VLLM_ML5_SM121_GEMV") == "1":
++                sm = SparkSm121Fp8OnlineLinearMethod()
++                sm.out_dtype = sm.input_dtype
++                return sm
++
++            w8a16 = os.environ.get("VLLM_ML5_ONLINE_FP8_W8A16") == "1"
++            if w8a16 and not aligned_4bit:
++                w8a16 = False
++            qm = (
++                Fp8PtpcOnlineLinearMethod(activation_quant_key=None)
++                if w8a16
++                else Fp8PtpcOnlineLinearMethod()
++            )
++            qm.out_dtype = qm.input_dtype
++            return qm
+         if isinstance(layer, LinearBase | ParallelLMHead):
+             return UnquantizedLinearMethod()
+         return super().get_quant_method(layer, prefix)

@@ -1,0 +1,6 @@
+FROM nemochonk-vllm:fast-v4
+COPY patches/vllm/0008-ml5-online-4bit-humming.patch patches/vllm/0009-ml5-shard-routed-up-proj-fuse-ar.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0008-ml5-online-4bit-humming.patch && \
+    git apply /tmp/patches/vllm/0009-ml5-shard-routed-up-proj-fuse-ar.patch && \
+    rm -rf /tmp/patches

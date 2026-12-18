@@ -1,0 +1,40 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+index 6fc2370..d00b3ea 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Load ML5 routed experts from BF16 or packed MXFP4; serve them as MXFP4 x MXFP8."""
+ 
++import os
+ from typing import Any, cast
+ 
+ import torch
+@@ -558,6 +559,27 @@ class MistralBf16Mxfp4Mxfp8RoutedExpertsConfig(
+     def get_quant_method(
+         self, layer: torch.nn.Module, prefix: str
+     ) -> QuantizeMethodBase | None:
++        if os.environ.get("VLLM_ML5_ONLINE_FP8_TRUNK") == "1":
++            want_lm_head = os.environ.get("VLLM_ML5_ONLINE_FP8_LMHEAD") == "1"
++            is_trunk_linear = (
++                isinstance(layer, LinearBase)
++                and not isinstance(layer, ParallelLMHead)
++                and (
++                    prefix.startswith("language_model.model.layers.")
++                    or prefix.startswith("model.layers.")
++                )
++                and ".mlp.gate" not in prefix
++                and ".indexer." not in prefix
++            )
++            is_lm_head = want_lm_head and isinstance(layer, ParallelLMHead)
++            if is_trunk_linear or is_lm_head:
++                from vllm.model_executor.layers.quantization.online.fp8 import (
++                    Fp8PtpcOnlineLinearMethod,
++                )
++
++                qm = Fp8PtpcOnlineLinearMethod()
++                qm.out_dtype = qm.input_dtype
++                return qm
+         if isinstance(layer, LinearBase | ParallelLMHead):
+             return UnquantizedLinearMethod()
+         return super().get_quant_method(layer, prefix)

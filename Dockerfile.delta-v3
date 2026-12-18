@@ -1,0 +1,5 @@
+FROM nemochonk-vllm:fast-v2
+COPY patches/vllm/0005-ml5-online-fp8-w8a16.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0005-ml5-online-fp8-w8a16.patch && \
+    rm -rf /tmp/patches

@@ -1,0 +1,8 @@
+FROM nemochonk-vllm:fast-v3
+COPY csrc/ /tmp/csrc/
+RUN cd /tmp/csrc && python3 setup.py install && rm -rf /tmp/csrc
+COPY patches/vllm/0006-ml5-sm121-fp8-gemv.patch patches/vllm/0007-ml5-sm121-bf16-and-wideres.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0006-ml5-sm121-fp8-gemv.patch && \
+    git apply /tmp/patches/vllm/0007-ml5-sm121-bf16-and-wideres.patch && \
+    rm -rf /tmp/patches
