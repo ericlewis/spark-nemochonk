@@ -66,6 +66,12 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 | **Weights per rank** | 60.92 GiB | 60.92 GiB | **57.18 GiB** | 57.33 GiB | 57.21 GiB | 57.21 GiB | 57.24 GiB |
 | **KV pool (tokens)** | **3,392,153** *(1M)* | **3,384,592** *(1M)* | 3,091,032 *(256k)* | 3,056,047 *(256k)* | 3,017,101 *(256k)* | 3,013,677 *(256k)* | 2,905,790 *(256k)* |
 | **Free RAM (`MemAvailable` idle / post-eval)** | 9.13 / 10.66 GiB | 9.41 / 10.91 GiB | **9.27–13.26** / 7.8–11 GiB | **9.21–13.28** / 7.8–11 GiB | **9.04–13.10** / 7.6–11 GiB | **9.26–13.27** / 7.8–11 GiB | **9.29–13.30** / 7.9–11 GiB |
+| **Δ vs `tonyd2wild` Default (`c1 temp=0` decode)** | baseline *(55.3)* | +4.3% | **+4.2%** | -0.4% | **+1.3%** | **+14.1%** | **+15.4%** |
+| **Δ vs `tonyd2wild` Default (`c1` e2e 400-tok)** | baseline *(42.0)* | -3.1% | **+27.1%** *(t=0)* | **+21.2%** *(t=0)* | **+24.8%** *(t=0)* | **+38.1%** *(t=0)* | **+39.3%** *(t=0)* |
+| **Δ vs `tonyd2wild` Default (`c4` combined)** | baseline *(71.5)* | -2.4% | **+61.0%** | **+54.3%** | **+83.9%** | **+91.6%** | **+88.7%** |
+| **Δ vs `tonyd2wild` Default (weights / rank)** | baseline *(60.92)* | 0 GiB | **-3.74 GiB** | **-3.59 GiB** | **-3.71 GiB** | **-3.71 GiB** | **-3.68 GiB** |
+
+> **At a glance vs `tonyd2wild` Default (`MTP 3`):** up to **+15.4%** faster 1-user `temp=0` decode (**+39.3%** 1-user e2e), up to **+91.6%** faster 4-user combined throughput, **−3.74 GiB/rank** lower weight memory, and identical **49/50 GSM8K-50** + **17/17 functional** accuracy.
 
 ---
 
