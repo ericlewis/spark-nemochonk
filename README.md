@@ -24,9 +24,13 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
      ```bash
      ./scripts/launch_tp8.sh --sm121-bf16 --sm121-wideres --trunk-4bit nvfp4 --lmhead-4bit nvfp4 --shard-routed-up --draft-method probabilistic --reject-method block --overlap-shared --mtp-draft-bits 3
      ```
-   - **8-Spark High-Throughput Fast Mode (`Stage L3` — `--moe-topk 6`, `lenient-delta=0.6`, `MTP=4`, `compile=3`, `49/50` GSM8K-50 in `33.89s`, `17/17` functional, `77.30` `c1 t=0.3` / `84.9–94.6` `bench c1` / `168.44–187.8` `c=4` / `250.6` `c=8`):**
+   - **8-Spark 100+ tok/s Turbo Mode (`Stage M3` — Breakable CG, `--moe-topk 6 --moe-min-p 0.25 --moe-min-k 3 --lenient-delta 1.1 --mtp-depth 5`, `49/50` GSM8K-50 in `33.07s`, `17/17` functional, `3/3` quality, `86.69` `c1 t=0` / `86.9` prose_low / `101.1` prose_high / `104.2` code / `108.6` 4k / `206.4` `c=4` / `279.1` `c=8`):**
      ```bash
-     ./scripts/launch_tp8.sh --sm121-bf16 --sm121-wideres --trunk-4bit nvfp4 --lmhead-4bit nvfp4 --shard-routed-up --draft-method probabilistic --reject-method block --no-breakable-cg --compile-mode 3 --overlap-shared --mtp-draft-bits 2 --moe-topk 6 --lenient-delta 0.6 --mtp-depth 4
+     ./scripts/launch_tp8.sh --sm121-bf16 --sm121-wideres --trunk-4bit nvfp4 --lmhead-4bit nvfp4 --shard-routed-up --overlap-shared --moe-topk 6 --moe-min-p 0.25 --moe-min-k 3 --lenient-delta 1.1 --mtp-depth 5
+     ```
+   - **8-Spark Batch-Throughput Fast Mode (`Stage M2` — Breakable CG, `--moe-topk 6 --lenient-delta 0.6 --mtp-depth 4`, `49/50` GSM8K-50 in `34.47s`, `17/17` functional, `80.37` `c1 t=0.3` / `91.0` code / `178.81–199.5` `c=4` / `279.3` `c=8`):**
+     ```bash
+     ./scripts/launch_tp8.sh --sm121-bf16 --sm121-wideres --trunk-4bit nvfp4 --lmhead-4bit nvfp4 --shard-routed-up --overlap-shared --moe-topk 6 --lenient-delta 0.6 --mtp-depth 4
      ```
    - **8-Spark Long-Context Alternative (`Stage K1-SparkNet` — `fast-v7`, `3620ms` `c1_4k` TTFT / `106.0` `c1_4k` decode, `76.32` `c1 t=0`, `49/50` GSM8K-50 in `35.80s`, `17/17` functional):**
      ```bash
@@ -52,7 +56,7 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 ### Switched-Fabric 8-Node SparkNet Notes
 - Over switched 200GbE RoCEv2 (`192.168.100.0/24` + `192.168.101.0/24`), `SPARKNET_ROCE_TOPOLOGY=direct` measured **`30.4–30.9 us/AR`** across all 8 ranks (`184× AR + AG` + `500× CUDA Graph AR`, `0` errors).
 - `launch_tp8.sh` sets **`SPARKNET_ROCE_TIMEOUT_MS=60000`** (`60s` instead of `10s`) so cold Triton/DeepGEMM JIT skew across 8 ranks during startup warmup cannot trigger a premature SparkNet GPU trap. Enabling SparkNet 1-shot RoCE over `--no-sparknet` (NCCL ring at TP8) delivers **2.18x** single-user decode speed (`37.88 → 82.78 tok/s` in `Stage L4`).
-- Note on `--use-local-argmax`: vLLM's speculator explicitly disallows `use_local_argmax_reduction` with `draft_sample_method="probabilistic"` (requires `"greedy"`).
+- Note on `--use-local-argmax`: vLLM's speculator explicitly disallows `use_local_argmax_reduction` with `draft_sample_method="probabilistic"` (requires `"greedy"`), and in `fast-v8` `--draft-method greedy --use-local-argmax` currently hits `AttributeError: 'ParallelLMHead' object has no attribute 'vocab_start_index'` in `mtp.py:449` (candidate fix for `fast-v9`).
 
 ---
 
@@ -60,38 +64,39 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 
 `eval_suite.py` probes use `reasoning_effort="low"`, `max_tokens=400`, streaming SSE. `bench.py` runs use Mistral's recommended `temperature=1.0, top_p=1.0, min_p=0.005` (`comp=256`; `c1_4k` has `7,342` prompt tokens). External reference numbers are from [`tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark`](https://github.com/tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark) (`--gpu-memory-utilization 0.79`, 1M context); local runs used `--gpu-memory-utilization 0.78` (`TP4`) / `0.65` (`TP8`), `256k` context.
 
-| Metric | `tonyd2wild` Default (4×, MTP 3) | `tonyd2wild` Opt (4×, MTP 4) | **Stage J4a-clean (4× `fast-v7` Lossless)** | **Stage K1-SparkNet (8× `fast-v7` Lossless)** | **Stage L1 (8× `fast-v8` `compile=3` Lossless)** | **Stage L2 (8× `fast-v8` `MTP=4` Lossless)** | **Stage L3 (8× `fast-v8` `top_k=6, ld=0.6`)** | **Stage L4 (LIVE 8× `fast-v8` BCG Lossless)** |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **GSM8K-50 (`effort=low`)** | 49/50 (44s) | 49/50 (43s) | **49/50 (40.55s)** | **49/50 (35.80s)** | 49/50 (36.92s) | 49/50 (36.13s) | **49/50 (33.89s)** | **49/50 (34.74s)** |
-| **Functional checks** | 17/17 | 17/17 | **17/17** | **17/17** | **17/17** | **17/17** | **17/17** | **17/17** |
-| **Smoke / `quality.py`** | 5/5 | 4/5 | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** |
-| **`c1 temp=0` decode (400 tok)** | 55.3 tok/s | 57.7 tok/s | **57.60 tok/s** | 76.32 tok/s | 71.81 tok/s | 68.76 tok/s | 76.31 tok/s | **82.78 tok/s** |
-| **`c1 temp=0.3` decode (400 tok)** | 57.3 tok/s | 59.5 tok/s | 57.47 tok/s | 71.33 tok/s | 71.58 tok/s | 64.82 tok/s | 77.30 tok/s | **78.16 tok/s** |
-| **`c1` e2e 400-tok (`t=0 / t=0.3`)** | 42.0 | 40.7 | **53.34 / 53.13** | **69.83 / 65.36** | 65.39 / 65.34 | 62.79 / 59.98 | 69.31 / 70.28 | **74.43 / 70.57** |
-| **`c1` TTFT (`t=0 / t=0.3`)** | **0.49 s** | **0.50 s** | 0.57 / 0.59 s | **0.50 / 0.53 s** | 0.56 / 0.54 s | 0.57 / **0.50 s** | 0.55 / 0.53 s | 0.56 / 0.56 s |
-| **`c4 temp=0.3` per-user / combined** | 38.6 / 71.5 | 38.7 / 69.8 | 30.48 / **116.89** | **40.02 / 148.75** | 38.69 / 143.61 | 38.90 / 143.67 | **45.06 / 168.44** | **42.20 / 157.53** |
-| **`bench.py` `c1_prose` (`low/high`, `t=1.0`)** | — | — | 60.3 / 64.5 | 76.4 / 89.0 | 74.6 / 85.7 | 64.8 / 68.0 | 84.9 / 88.5 | **87.1 / 92.6** |
-| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | — | — | 63.6 / 78.4 | 80.0 / **106.0** | 87.1 / 89.4 | 72.9 / 83.3 | 88.3 / 94.6 | **89.8** / 98.0 |
-| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | — | — | 122.3 / 199.3 | 148.7 / 230.7 | 148.2 / 226.5 | 153.1 / 217.4 | **187.8 / 250.6** | **158.0 / 235.5** |
-| **Weights per rank** | 60.92 GiB | 60.92 GiB | ~57.1 GiB | 31.88 GiB | **31.66 GiB** | 31.69 GiB | 31.69 GiB | **31.68 GiB** |
-| **KV pool (tokens)** | 3,392,153 *(1M)* | 3,384,592 *(1M)* | ~3.08M *(256k)* | 4,172,458 *(256k)* | **4,202,339** *(256k)* | 4,124,515 *(256k)* | 4,136,272 *(256k)* | **4,163,419** *(256k, 15.88x)* |
-| **Free RAM (`MemAvailable` min–max)** | 9.13 / 10.66 GiB | 9.41 / 10.91 GiB | 8.6–12 GiB | 14–23 GiB | 14–23 GiB | **15–24 GiB** | 15–23 GiB | **15–24 GiB** |
-| **Δ vs `tonyd2wild` Default (`c1 temp=0` decode)** | baseline *(55.3)* | +4.3% | **+4.2%** | **+38.0%** | +29.9% | +24.3% | **+38.0%** *(+34.9% at t=0.3)* | **+49.7%** *(82.78 tok/s)* |
-| **Δ vs `tonyd2wild` Default (`c1` e2e 400-tok)** | baseline *(42.0)* | -3.1% | **+27.0%** | **+66.3%** | +55.7% | +49.5% | **+65.0%** *(t=0.3: 70.28)* | **+77.2%** *(74.43 tok/s)* |
-| **Δ vs `tonyd2wild` Default (`c4` combined)** | baseline *(71.5)* | -2.4% | **+63.5%** | **+108.0%** | +100.9% | +100.9% | **+135.6%** *(bench: 187.8)* | **+120.3%** *(157.53 tok/s)* |
-| **Δ vs `tonyd2wild` Default (weights / rank)** | baseline *(60.92)* | 0 GiB | **−3.8 GiB** | **−29.04 GiB** | **−29.26 GiB** | **−29.23 GiB** | **−29.23 GiB** | **−29.24 GiB** |
+| Metric | `tonyd2wild` Default (4×, MTP 3) | `tonyd2wild` Opt (4×, MTP 4) | **Stage J4a-clean (4× `fast-v7` Lossless)** | **Stage K1-SparkNet (8× `fast-v7` Lossless)** | **Stage L4 (LIVE 8× `fast-v8` BCG Lossless)** | **Stage M2 (8× `fast-v8` BCG `top_k=6, ld=0.6`)** | **Stage M3 (8× `fast-v8` BCG Turbo `100+`)** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GSM8K-50 (`effort=low`)** | 49/50 (44s) | 49/50 (43s) | **49/50 (40.55s)** | **49/50 (35.80s)** | **49/50 (34.74s)** | **49/50 (34.47s)** | **49/50 (33.07s)** |
+| **Functional checks** | 17/17 | 17/17 | **17/17** | **17/17** | **17/17** | **17/17** | **17/17** |
+| **Smoke / `quality.py`** | 5/5 | 4/5 | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** *(re-run)* | **3/3 PASS** |
+| **`c1 temp=0` decode (400 tok)** | 55.3 tok/s | 57.7 tok/s | **57.60 tok/s** | 76.32 tok/s | **82.78 tok/s** | 79.26 tok/s | **86.69 tok/s** |
+| **`c1 temp=0.3` decode (400 tok)** | 57.3 tok/s | 59.5 tok/s | 57.47 tok/s | 71.33 tok/s | **78.16 tok/s** | **80.37 tok/s** | 72.54 tok/s |
+| **`c1` e2e 400-tok (`t=0 / t=0.3`)** | 42.0 | 40.7 | **53.34 / 53.13** | **69.83 / 65.36** | **74.43 / 70.57** | 71.50 / **73.25** | **77.43** / 66.38 |
+| **`c1` TTFT (`t=0 / t=0.3`)** | **0.49 s** | **0.50 s** | 0.57 / 0.59 s | **0.50 / 0.53 s** | 0.56 / 0.56 s | 0.56 / **0.50 s** | 0.56 / 0.52 s |
+| **`c4 temp=0.3` per-user / combined** | 38.6 / 71.5 | 38.7 / 69.8 | 30.48 / **116.89** | **40.02 / 148.75** | 42.20 / 157.53 | **48.83 / 178.81** | 46.23 / 169.82 |
+| **`bench.py` `c1_prose` (`low/high`, `t=1.0`)** | — | — | 60.3 / 64.5 | 76.4 / 89.0 | **87.1** / 92.6 | 86.9 / 82.3 | 86.9 / **101.1** |
+| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | — | — | 63.6 / 78.4 | 80.0 / 106.0 | 89.8 / 98.0 | 91.0 / 89.4 | **104.2 / 108.6** |
+| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | — | — | 122.3 / 199.3 | 148.7 / 230.7 | 158.0 / 235.5 | 199.5 / **279.3** | **206.4** / 279.1 |
+| **Weights per rank** | 60.92 GiB | 60.92 GiB | ~57.1 GiB | 31.88 GiB | 31.68 GiB | **31.52 GiB** | **31.52 GiB** |
+| **KV pool (tokens)** | 3,392,153 *(1M)* | 3,384,592 *(1M)* | ~3.08M *(256k)* | **4,172,458** *(256k)* | 4,163,419 *(256k, 15.88x)* | 4,113,259 *(256k)* | 4,032,937 *(256k)* |
+| **Free RAM (`MemAvailable` min–max)** | 9.13 / 10.66 GiB | 9.41 / 10.91 GiB | 8.6–12 GiB | 14–23 GiB | **15–24 GiB** | **15–24 GiB** | 15–23 GiB |
+| **Δ vs `tonyd2wild` Default (`c1 temp=0` decode)** | baseline *(55.3)* | +4.3% | **+4.2%** | **+38.0%** | **+49.7%** *(82.78 tok/s)* | +43.3% *(+40.3% at t=0.3)* | **+56.8%** *(86.69 tok/s)* |
+| **Δ vs `tonyd2wild` Default (`c1` e2e 400-tok)** | baseline *(42.0)* | -3.1% | **+27.0%** | **+66.3%** | **+77.2%** *(74.43 tok/s)* | +70.2% *(t=0.3: 73.25)* | **+84.4%** *(77.43 tok/s)* |
+| **Δ vs `tonyd2wild` Default (`c4` combined)** | baseline *(71.5)* | -2.4% | **+63.5%** | **+108.0%** | **+120.3%** *(157.53 tok/s)* | **+150.1%** *(178.81; bench: 199.5)* | **+137.5%** *(169.82; bench: 206.4)* |
+| **Δ vs `tonyd2wild` Default (weights / rank)** | baseline *(60.92)* | 0 GiB | **−3.8 GiB** | **−29.04 GiB** | **−29.24 GiB** | **−29.40 GiB** | **−29.40 GiB** |
 
 > **At a glance vs `tonyd2wild` Default (`MTP 3`):**
 > - **Same 4-Spark footprint (`J4a-clean`):** **+4.2%** faster `c1` decode (**+27.0%** `c1` e2e), **+63.5%** faster `c4` combined (**199.3 tok/s** at `c8`), **−3.8 GiB/rank** weights, identical **49/50 GSM8K-50** (`40.55s`) + **17/17 functional**.
 > - **Live 8-Spark `Stage L4` (`fast-v8` Lossless BCG):** **+49.7%** faster `c1 temp=0` decode (**82.78 tok/s**, **87.1–98.0 tok/s** across `bench.py` `c1`), **+77.2%** faster `c1` e2e (**74.43 tok/s**), **+120.3%** faster `c4` combined (**157.53–158.0 tok/s**, **235.5 tok/s** at `c8`), **−29.24 GiB/rank** weights (**4.16M** KV tokens, **15–24 GiB** free/Spark), with **49/50 GSM8K-50** (`34.74s`) + **17/17 functional**.
-> - **8-Spark `Stage L3` (`fast-v8` `top_k=6, ld=0.6`):** **+135.6%** faster `c4` combined (**168.44** `t=0.3` / **187.8** `bench.py`), **250.6 tok/s** at `c8`, **49/50 GSM8K-50** (`33.89s`) + **17/17 functional**.
+> - **8-Spark `Stage M2` (`fast-v8` BCG `top_k=6, ld=0.6, MTP=4`):** **+150.1%** faster `c4` combined (**178.81** `t=0.3` / **199.5** `bench.py`), **279.3 tok/s** at `c8`, **49/50 GSM8K-50** (`34.47s`) + **17/17 functional**.
+> - **8-Spark `Stage M3` (`fast-v8` BCG Turbo `top_k=6, min_p=0.25, min_k=3, ld=1.1, MTP=5`):** **+56.8%** faster `c1 temp=0` decode (**86.69 tok/s**, breaking **`101.1 / 104.2 / 108.6 tok/s`** on `bench.py` `c1`), **+84.4%** faster `c1` e2e (**77.43 tok/s**), **206.4 tok/s** at `c4` / **279.1 tok/s** at `c8`, **49/50 GSM8K-50** (`33.07s`) + **17/17 functional**.
 
 ---
 
 ## Quality Eval Suite (`scripts/eval_suite.py`)
 
 `eval_suite.py` verifies:
-- **GSM8K-50** (`reasoning_effort="low"`, `temperature=0.0`): All Stage H, I, J, K, and L configs scored **`49/50`** (only problem #12, `gold=13` vs `pred=12`, identical to the MXFP8 baseline).
+- **GSM8K-50** (`reasoning_effort="low"`, `temperature=0.0`): All Stage H, I, J, K, L, and M configs scored **`49/50`** (only problem #12, `gold=13` vs `pred=12`, identical to the MXFP8 baseline).
 - **17 functional checks (`17/17`):** `basic_factual`, `streaming_sse`, `reasoning_low`, `reasoning_high`, `max_tokens_cap`, `stop_sequence`, `json_object_mode`, `json_schema_mode`, `tool_call_auto`, `tool_call_forced`, `tool_call_none`, `tool_call_multi_turn`, `tool_call_parallel`, `code_lru_5of5`, `code_merge_intervals`, `multi_step_math`, and `long_ctx_needle`.
 
 ---
@@ -147,10 +152,13 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 | Stage L1 (`fast-v8` 8× `compile=3`, `257` NVFP4, `shard_routed_up`, `db=2`) | 74.6 (559.5ms) | 85.7 | 87.1 | 89.4 (5006.6ms) | 148.2 | 226.5 |
 | Stage L2 (`fast-v8` 8× `compile=3`, Lossless `MTP=4`) | 64.8 (554.3ms) | 68.0 | 72.9 | 83.3 (5022.4ms) | 153.1 | 217.4 |
 | Stage L3 (`fast-v8` 8× `compile=3`, `top_k=6, ld=0.6`, `MTP=4`) | 84.9 (550.4ms) | 88.5 | 88.3 | 94.6 (4065.0ms) | **187.8** | 250.6 |
-| **Stage L4 (LIVE — 8× `fast-v8` BCG Lossless: `257` NVFP4, `shard_routed_up`, `db=3`)** | **87.1** (519.2ms) | **92.6** | **89.8** | 98.0 (4893.8ms) | 158.0 | 235.5 |
+| **Stage L4 (LIVE — 8× `fast-v8` BCG Lossless: `257` NVFP4, `shard_routed_up`, `db=3`)** | **87.1** (519.2ms) | 92.6 | 89.8 | 98.0 (4893.8ms) | 158.0 | 235.5 |
+| Stage M1 (`fast-v8` 8× BCG Lossless: `greedy draft, db=2, fp8-indexer, fp8-gate`) | 80.1 (538.2ms) | 79.9 | 85.1 | 103.3 (5077.8ms) | 149.0 | 218.6 |
+| Stage M2 (`fast-v8` 8× BCG Fast: `L4 base + top_k=6, ld=0.6, MTP=4`) | 86.9 (552.5ms) | 82.3 | 91.0 | 89.4 (4556.5ms) | 199.5 | **279.3** |
+| **Stage M3 (`fast-v8` 8× BCG Turbo: `L4 base + top_k=6, min_p=0.25, min_k=3, ld=1.1, MTP=5`)** | 86.9 (562.6ms) | **101.1** | **104.2** | **108.6** (4567.6ms) | **206.4** | 279.1 |
 
-Cumulative speedup Baseline (4× `preview`) → **Stage L4** (Lossless) / **Stage L3 & K2** (`top_k=6, ld=0.6`):
-`3.68x` prose-low · `3.58x–3.81x` prose-high · `3.62x` code · `3.17x–3.46x` 4k · `2.48x–2.94x` `c=4` · `2.59x–2.77x` `c=8`.
+Cumulative speedup Baseline (4× `preview`) → **Stage L4** (Lossless) / **Stage M2 & M3** (`top_k=6`):
+`3.68x` prose-low · `3.58x–3.90x` prose-high · `3.62x–4.20x` code · `3.17x–3.51x` 4k · `2.48x–3.24x` `c=4` · `2.59x–3.07x` `c=8`.
 
 ---
 
