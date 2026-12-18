@@ -1,0 +1,5 @@
+FROM nemochonk-vllm:fast-v7
+COPY patches/vllm/0016-ml5-tp8-k64-nvfp4-and-shard-routed-up.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0016-ml5-tp8-k64-nvfp4-and-shard-routed-up.patch && \
+    rm -rf /tmp/patches

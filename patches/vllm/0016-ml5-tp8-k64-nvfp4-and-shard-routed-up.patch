@@ -1,0 +1,26 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/moe.py b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+index 70f7c0f..b39698d 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/moe.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+@@ -416,7 +416,7 @@ class MistralLatentMoE(nn.Module):
+             os.environ.get("VLLM_ML5_SHARD_ROUTED_UP") == "1"
+             and tp_size > 1
+             and (latent_size % tp_size == 0)
+-            and ((latent_size // tp_size) % 128 == 0)
++            and ((latent_size // tp_size) % 64 == 0)
+         )
+         self._overlap_shared_experts = (
+             os.environ.get("VLLM_ML5_OVERLAP_SHARED_EXPERTS") == "1"
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+index cbc5585..2abdf1f 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -579,7 +579,7 @@ class MistralBf16Mxfp4Mxfp8RoutedExpertsConfig(
+         is_lm_head = isinstance(layer, ParallelLMHead)
+         k_dim = getattr(layer, "input_size_per_partition", 0) or getattr(layer, "input_size", 0)
+         n_dim = getattr(layer, "output_size_per_partition", 0) or getattr(layer, "output_size", 0)
+-        aligned_4bit = k_dim > 0 and n_dim > 0 and (k_dim % 128 == 0) and (n_dim % 64 == 0)
++        aligned_4bit = k_dim > 0 and n_dim > 0 and (k_dim % 64 == 0) and (n_dim % 64 == 0)
+ 
+         if (
+             (os.environ.get("VLLM_ML5_FP8_INDEXER") == "1" and prefix.endswith(".indexer.wq_b"))

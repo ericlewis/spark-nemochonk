@@ -11,7 +11,7 @@ fi
 # shellcheck source=nodes.conf.tp8.example
 source "$NODES_CONF"
 
-IMAGE="${IMAGE:-nemochonk-vllm:fast-v7}"
+IMAGE="${IMAGE:-nemochonk-vllm:fast-v8}"
 MODEL_DIR="${MODEL_DIR:-/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc}"
 HF_CACHE_DIR="${HF_CACHE_DIR:-${HOME}/.cache/huggingface}"
 CACHE_DIR="${CACHE_DIR:-${HOME}/.cache/spark-nemochonk}"

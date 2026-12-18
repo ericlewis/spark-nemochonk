@@ -30,6 +30,7 @@ RUN cd /workspace/vllm && \
     git apply /tmp/patches/vllm/0013-ml5-hybrid-nvfp4-b12x-prefill.patch && \
     git apply /tmp/patches/vllm/0014-ml5-overlap-ar-and-fp8-gate-indexer.patch && \
     git apply /tmp/patches/vllm/0015-ml5-mtp-fast-argmax-and-draft-lmhead.patch && \
+    git apply /tmp/patches/vllm/0016-ml5-tp8-k64-nvfp4-and-shard-routed-up.patch && \
     rm -rf /tmp/patches
 
 COPY csrc/ /tmp/csrc/
