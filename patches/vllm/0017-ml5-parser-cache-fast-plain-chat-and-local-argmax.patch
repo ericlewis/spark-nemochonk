@@ -1,0 +1,100 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mtp.py b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+index 1f0c581..5573c82 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mtp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+@@ -446,13 +446,13 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
+             local_logits = self._apply_logits_transform(local_logits)
+         valid_vocab = min(
+             int(local_logits.shape[-1]),
+-            max(0, int(lp.org_vocab_size) - int(self.lm_head.vocab_start_index)),
++            max(0, int(lp.org_vocab_size) - int(self.lm_head.shard_indices.org_vocab_start_index)),
+         )
+         if valid_vocab < local_logits.shape[-1]:
+             local_logits = local_logits.clone()
+             local_logits[..., valid_vocab:] = -float("inf")
+         vals, lidx = local_logits.float().max(dim=-1, keepdim=True)
+-        gidx = (lidx + int(self.lm_head.vocab_start_index)).to(torch.int32)
++        gidx = (lidx + int(self.lm_head.shard_indices.org_vocab_start_index)).to(torch.int32)
+         if self.lm_head.tp_size == 1:
+             return gidx.squeeze(-1).to(torch.int64)
+         pair = torch.cat([vals, gidx.view(torch.float32)], dim=-1).contiguous()
+diff --git a/vllm/parser/engine/streaming_parser_engine.py b/vllm/parser/engine/streaming_parser_engine.py
+index c697028..b6275da 100644
+--- a/vllm/parser/engine/streaming_parser_engine.py
++++ b/vllm/parser/engine/streaming_parser_engine.py
+@@ -7,6 +7,8 @@ from __future__ import annotations
+ 
+ from collections.abc import Sequence
+ from dataclasses import dataclass
++import threading
++import weakref
+ 
+ from vllm.parser.engine.events import EventType, SemanticEvent
+ from vllm.parser.engine.incremental_lexer import (
+@@ -37,9 +39,40 @@ class _DropInfo:
+     extra_token_ids: dict[int, str]
+ 
+ 
++_DROP_INFO_CACHE: dict[
++    tuple[int, int], tuple[Any, Any, _DropInfo | None]
++] = {}
++_DROP_INFO_LOCK = threading.Lock()
++
++
++def _safe_weakref(obj):
++    try:
++        ref = weakref.ref(obj)
++        return lambda: ref() is obj
++    except TypeError:
++        return lambda: True
++
++
+ def _build_drop_info(
+     config: ParserEngineConfig,
+     tokenizer,
++) -> _DropInfo | None:
++    key = (id(config), id(tokenizer))
++    with _DROP_INFO_LOCK:
++        cached = _DROP_INFO_CACHE.get(key)
++        if cached is not None and cached[0]() and cached[1]():
++            return cached[2]
++    res = _build_drop_info_uncached(config, tokenizer)
++    with _DROP_INFO_LOCK:
++        if len(_DROP_INFO_CACHE) >= 64:
++            _DROP_INFO_CACHE.clear()
++        _DROP_INFO_CACHE[key] = (_safe_weakref(config), _safe_weakref(tokenizer), res)
++    return res
++
++
++def _build_drop_info_uncached(
++    config: ParserEngineConfig,
++    tokenizer,
+ ) -> _DropInfo | None:
+     try:
+         special_tokens: list[str] = list(tokenizer.all_special_tokens)
+diff --git a/vllm/parser/mistral.py b/vllm/parser/mistral.py
+index 9d2c52b..f83e083 100644
+--- a/vllm/parser/mistral.py
++++ b/vllm/parser/mistral.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ 
+ import functools
+ import json
++import os
+ from collections.abc import Sequence
+ from enum import Enum, auto
+ from random import choices
+@@ -431,6 +432,13 @@ class MistralParser(ParserEngine):
+             return request
+ 
+         response_format = _mistral_response_format(request)
++        if (
++            os.environ.get("VLLM_ML5_SKIP_PLAIN_CHAT_GRAMMAR", "0") == "1"
++            and not request.tools
++            and response_format.get("type") == "text"
++            and getattr(request, "structured_outputs", None) is None
++        ):
++            return request
+         # The grammar replaces response_format as the engine constraint.
+         request.response_format = None
+ 

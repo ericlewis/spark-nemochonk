@@ -1,0 +1,5 @@
+FROM nemochonk-vllm:fast-v8
+COPY patches/vllm/0017-ml5-parser-cache-fast-plain-chat-and-local-argmax.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0017-ml5-parser-cache-fast-plain-chat-and-local-argmax.patch && \
+    rm -rf /tmp/patches

@@ -11,7 +11,7 @@ fi
 # shellcheck source=nodes.conf.tp8.example
 source "$NODES_CONF"
 
-IMAGE="${IMAGE:-nemochonk-vllm:fast-v8}"
+IMAGE="${IMAGE:-nemochonk-vllm:fast-v9}"
 MODEL_DIR="${MODEL_DIR:-/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc}"
 HF_CACHE_DIR="${HF_CACHE_DIR:-${HOME}/.cache/huggingface}"
 CACHE_DIR="${CACHE_DIR:-${HOME}/.cache/spark-nemochonk}"
@@ -20,7 +20,7 @@ ROCE_SUBNETS="${ROCE_SUBNETS:-{\"rocep1s0f1\":\"192.168.100.0/24\",\"roceP2p1s0f
 NCCL_IFNAME="${NCCL_IFNAME:-enp1s0f1np1}"
 
 MASTER_PORT="29501"
-MAX_MODEL_LEN=262144
+MAX_MODEL_LEN=1048576
 GPU_MEM_UTIL="0.65"
 FP8_TRUNK=0
 FP8_LMHEAD=0
@@ -57,6 +57,7 @@ FP8_INDEXER=0
 FP8_GATE=0
 MTP_DRAFT_BITS=0
 USE_LOCAL_ARGMAX=0
+SKIP_PLAIN_CHAT_GRAMMAR=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -100,6 +101,31 @@ while [[ $# -gt 0 ]]; do
     --fp8-gate) FP8_GATE=1; shift ;;
     --mtp-draft-bits) MTP_DRAFT_BITS="$2"; shift 2 ;;
     --use-local-argmax) USE_LOCAL_ARGMAX=1; shift ;;
+    --strict-plain-chat-grammar) SKIP_PLAIN_CHAT_GRAMMAR=0; shift ;;
+    --gmu) GPU_MEM_UTIL="$2"; shift 2 ;;
+    --preset)
+      case "$2" in
+        lossless)
+          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
+          MTP_DRAFT_BITS=3; MTP_DEPTH=3; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          MOE_TOPK=0; MOE_MIN_P="0.0"; MOE_MIN_K=2; LENIENT_DELTA="0.0"
+          ;;
+        fast)
+          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
+          MTP_DRAFT_BITS=0; MTP_DEPTH=4; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          MOE_TOPK=6; MOE_MIN_P="0.0"; MOE_MIN_K=2; LENIENT_DELTA="0.6"
+          ;;
+        turbo)
+          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
+          MTP_DRAFT_BITS=0; MTP_DEPTH=5; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          MOE_TOPK=6; MOE_MIN_P="0.25"; MOE_MIN_K=3; LENIENT_DELTA="1.1"
+          ;;
+        *) echo "Unknown preset: $2" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -158,6 +184,7 @@ for entry in "${NODES[@]}"; do
     -e "VLLM_ML5_FP8_INDEXER=${FP8_INDEXER}"
     -e "VLLM_ML5_FP8_GATE=${FP8_GATE}"
     -e "VLLM_ML5_MTP_DRAFT_LMHEAD_BITS=${MTP_DRAFT_BITS}"
+    -e "VLLM_ML5_SKIP_PLAIN_CHAT_GRAMMAR=${SKIP_PLAIN_CHAT_GRAMMAR}"
     -e "VLLM_CACHE_ROOT=/cache/vllm_${CACHE_TAG}"
   )
   if [[ -n "$HUMMING_MOE_GEMM" ]]; then
