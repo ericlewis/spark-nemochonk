@@ -33,6 +33,7 @@ RUN cd /workspace/vllm && \
     git apply /tmp/patches/vllm/0016-ml5-tp8-k64-nvfp4-and-shard-routed-up.patch && \
     git apply /tmp/patches/vllm/0017-ml5-parser-cache-fast-plain-chat-and-local-argmax.patch && \
     git apply /tmp/patches/vllm/0018-ml5-hybrid-mxfp8-prefill-batch-shard-and-warmup.patch && \
+    git apply /tmp/patches/vllm/0019-ml5-gated-lenient-and-humming-3bit-moe.patch && \
     rm -rf /tmp/patches
 
 COPY csrc/ /tmp/csrc/

@@ -1,0 +1,5 @@
+FROM nemochonk-vllm:fast-v10
+COPY patches/vllm/0019-ml5-gated-lenient-and-humming-3bit-moe.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0019-ml5-gated-lenient-and-humming-3bit-moe.patch && \
+    rm -rf /tmp/patches

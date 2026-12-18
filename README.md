@@ -4,9 +4,9 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 
 ## Quick Start
 
-1. **Build the Docker image** (`nemochonk-vllm:fast-v10`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v8` via `Dockerfile.delta-v10`):
+1. **Build the Docker image** (`nemochonk-vllm:fast-v11`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v10` via `Dockerfile.delta-v11`):
    ```bash
-   docker build -t nemochonk-vllm:fast-v10 .
+   docker build -t nemochonk-vllm:fast-v11 .
    ```
 2. **Configure your cluster** on rank 0 (the head node):
    - For **4 Sparks (`TP4`)**:
@@ -20,7 +20,15 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
      chmod +x scripts/launch_tp8.sh scripts/stop_tp8.sh
      ```
 3. **Launch (choose preset below):**
-   - **8-Spark 1M-Context Lossless Production (`Stage N1c` — `fast-v9` cached parser + skip plain-chat grammar, `1,048,576` max context, zero MoE pruning, Breakable CG, `257` NVFP4 + `shard_routed_up` + `overlap-shared` + `prob+block` + `mdb=3`, `49/50` GSM8K-50 in `30.30s`, `17/17` functional, `3/3` quality, `0.15s` `c1` TTFT / `0.44s` `c4` TTFT, `83.75` `c1 t=0` / `81.39` e2e / `158.84–177.2` `c=4` / `263.8` `c=8`, `32.43 GiB/rank`, `4.00M` KV tokens / `3.82x` at 1M):**
+   - **8-Spark 1M-Context Production Winner (`Stage P2` — `fast-v11` online 3-bit Humming MoE `uint3_g64_h64`, full `top_k=10` routing, exact `lenient_delta=0.0`, `MTP=3`, `49/50` GSM8K-50 in `29.70s`, `17/17` 1st-try functional, `3/3` quality, `88.98` `c1 t=0.3` / `79.84` `c1 t=0` / `94.4` prose_low / `99.4` prose_high / `112.5` 4k / `180.60–199.1` `c=4` / `291.0` `c=8`, `30.80 GiB/rank`, `4.14M` KV tokens / `3.95x` at 1M):**
+     ```bash
+     ./scripts/launch_tp8.sh --preset lossless --moe-3bit uint3_g64_h64
+     ```
+   - **8-Spark Peak Batch-Throughput Mode (`Stage P3` — `fast-v11 --preset smart --moe-3bit uint3_g64_h64`: `--dynamic-spec` `5/4/3`, smart gated lenient `0.6`, `top_k=8`, `49/50` GSM8K-50 in `28.23s`, `17/17` 1st-try functional, `225.1` `c=4` / `323.2` `c=8` records, `4.00M` KV tokens / `3.82x` at 1M):**
+     ```bash
+     ./scripts/launch_tp8.sh --preset smart --moe-3bit uint3_g64_h64
+     ```
+   - **8-Spark Native-MXFP4 Lossless Mode (`Stage O2` — `fast-v10`/`v11`, zero MoE pruning, exact MXFP4 experts, `49/50` GSM8K-50 in `31.76s`, `17/17` functional, `87.07` `c1 t=0` / `170.85–182.5` `c=4` / `275.0` `c=8`, `33.84 GiB/rank`, `3.74M` KV tokens / `3.57x` at 1M):**
      ```bash
      ./scripts/launch_tp8.sh --preset lossless
      ```
@@ -58,6 +66,47 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 - Over switched 200GbE RoCEv2 (`192.168.100.0/24` + `192.168.101.0/24`), `SPARKNET_ROCE_TOPOLOGY=direct` measured **`30.4–30.9 us/AR`** across all 8 ranks (`184× AR + AG` + `500× CUDA Graph AR`, `0` errors).
 - `launch_tp8.sh` sets **`SPARKNET_ROCE_TIMEOUT_MS=60000`** (`60s` instead of `10s`) so cold Triton/DeepGEMM JIT skew across 8 ranks during startup warmup cannot trigger a premature SparkNet GPU trap. Enabling SparkNet 1-shot RoCE over `--no-sparknet` (NCCL ring at TP8) delivers **2.18x** single-user decode speed (`37.88 → 82.78 tok/s` in `Stage L4`).
 - Note on `--use-local-argmax` & `fast-v9` (`0017` patch): vLLM's speculator requires `draft_sample_method="greedy"` for `use_local_argmax_reduction`. Patch `0017` fixes `ParallelLMHead.shard_indices.org_vocab_start_index` in `mtp.py:449,455` (unlocking `O(2*tp_size)` draft argmax reduction in `Stage N1b`), caches `_build_drop_info` in `streaming_parser_engine.py` (cutting `MistralParser` init `69.85 → 0.07 ms` and `c=1` TTFT `0.56s → 0.15s`), and skips the redundant plain-chat Lark grammar (`VLLM_ML5_SKIP_PLAIN_CHAT_GRAMMAR=1`, while retaining full Mistral grammar for tools & `response_format`).
+
+---
+
+## `fast-v11` (`Stage P`) — Online 3-Bit Humming MoE (`uint3_g64_h64`) & Smart Gated Lenient Rejection
+
+`nemochonk-vllm:fast-v11` builds on `fast-v10` with Patch `0019` (`patches/vllm/0019-ml5-gated-lenient-and-humming-3bit-moe.patch`):
+
+- **Online 3-Bit Humming Routed MoE (`--moe-3bit uint3_g64_h64`, `VLLM_ML5_MOE_3BIT`):** Requantizes all 36+1 routed MoE layers on-the-fly during load (`+24s` total load time, zero offline calibration job!) into Humming `uint3` group-64 with Hadamard-64 rotation (`HummingIndexedExperts [w=uint3, a=none]`). Supports `uint3_g64_h64`, `uint3_g64`, `uint3_g128_h64`, `uint3_g32_h64`, and `int3_g64_h64`. Cuts TP8 rank weights **`33.84 → 30.80 GiB` (`−3.04 GiB/rank`)**, expands the 1M-context KV pool **`3.74M → 4.14M` (`+400,732` tokens, `3.95x`)**, and passes **`17/17` 1st-try functional** and **`49/50` GSM8K-50** across every Stage P run.
+- **Smart Per-Request Gated Lenient Rejection (`--lenient-gated`, `VLLM_SPEC_LENIENT_GATED=1`):** Passes `constrained_req_mask` (from `grammar_output.structured_output_request_ids`) into `rejection_sampler_utils.py`, forcing exact `eff_delta=0.0` on greedy (`temp==0`), tool-call, and structured JSON requests while enabling `lenient_delta=0.6` only on unconstrained `temp>0` prose.
+- **`--preset smart` (TP8):** Combines `--dynamic-spec "[[1, 1, 5], [2, 4, 4], [5, 32, 3]]"`, `--lenient-gated --lenient-delta 0.6`, and conservative `--moe-topk 8`.
+
+| Metric (8× DGX Spark, `1M` ctx, `GMU=0.65`) | `tonyd2wild` Default (4×, MTP 3) | **Stage O2 (`fast-v10` MXFP4 Lossless)** | **Stage P1 (`fast-v11` Smart MXFP4)** | **Stage P2 (`fast-v11` 3-Bit Lossless — LIVE)** | **Stage P3 (`fast-v11` Smart + 3-Bit)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **GSM8K-50 (`effort=low`)** | 49/50 (44s) | 49/50 (31.76s) | 49/50 (29.69s) | **49/50 (29.70s)** | **49/50 (28.23s)** |
+| **Functional checks** | 17/17 | **17/17** | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* |
+| **Quality gate (`quality.py`)** | 5/5 smoke | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** |
+| **`c1 temp=0` decode / e2e (400 tok)** | 55.3 / 42.0 | **87.07 / 84.39** | 71.12 / 69.28 | 79.84 / 77.52 | 72.94 / 71.01 |
+| **`c1 temp=0.3` decode / e2e** | 57.3 / — | 77.24 / 75.01 | 73.87 / 71.53 | **88.98 / 86.19** | 71.60 / 69.78 |
+| **`c4 temp=0.3` per-user / combined** | 38.6 / 71.5 | 44.76 / 170.85 | 47.32 / 179.70 | 47.12 / 180.60 | **52.19 / 192.92** |
+| **`bench.py` `c1_prose` (`low / high`, `t=1.0`)** | — | 83.0 / 88.9 | 82.1 / 88.6 | **94.4 / 99.4** | 84.1 / 91.0 |
+| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | — | 89.8 / 104.3 | 87.1 / 95.1 | **93.5 / 112.5** | **101.4 / 113.1** |
+| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | — | 182.5 / 275.0 | 206.6 / 294.8 | 199.1 / 291.0 | **225.1 / 323.2** |
+| **`c1_4k` (`7.3k` tok) TTFT** | — | 4723.3 ms | 4929.9 ms | 5037.0 ms *(warm 4438–4557)* | **4675.5 ms** *(warm 4272–4407)* |
+| **KV pool (`1M` ctx) / Weights per rank** | 3.39M / 60.92 GiB | 3.74M / 33.84 GiB | 3.63M / 33.78 GiB | **4.14M (3.95x) / 30.80 GiB** | **4.00M (3.82x) / 30.74 GiB** |
+| **Free RAM (`MemAvailable`)** | 9.13 / 10.66 GiB | 16–24 GiB | 16–24 GiB | **15–24 GiB** | **16–24 GiB** |
+
+> **Dynamic-spec diagnostic (`P1`/`P3`):** Dropping to `MTP=3` at `c>=5` crushed static `MTP=4`/`5` at `c=8` (`294.8` MXFP4, **`323.2 tok/s` 3-bit MoE**). Using `MTP=5` at `c=1` under strict `eff_delta=0.0` (`LENIENT_GATED=1`) slowed `c1 t=0` (`71.1–72.9` vs `79.8–87.1` at `MTP=3`) because it paid two extra sequential MTP drafts without lenient acceptance; next refinement is `--dynamic-spec "[[1,1,3],[2,4,4],[5,32,3]]"`.
+
+### Online Humming 3-Bit MoE Storage & 2-Spark Math (`417.1B` Routed Params)
+
+| Format | Effective `bpw` | Total MoE | Per Spark (TP2) | Per Spark (TP8) |
+| :--- | :---: | :---: | :---: | :---: |
+| `mxfp4` (native) | 4.250 | 206.4 GiB | 103.2 GiB | 25.80 GiB |
+| `uint3_g32` | 3.594 | 174.5 GiB | 87.3 GiB | 21.81 GiB |
+| **`uint3_g64` (`P2`/`P3`)** | **3.297** | **160.1 GiB** | **80.0 GiB** *(+~9 GiB NVFP4 trunk ≈ **89 GiB/Spark**)* | **20.01 GiB** |
+| `int3_g64` | 3.250 | 157.8 GiB | 78.9 GiB | 19.73 GiB |
+| `uint3_g128` | 3.148 | 152.9 GiB | 76.4 GiB | 19.11 GiB |
+| `int3_g128` | 3.125 | 151.7 GiB | 75.9 GiB | 18.97 GiB |
+| `uint2_g64` | 2.281 | 110.8 GiB | 55.4 GiB | 13.85 GiB |
+
+`uint3_g64_h64` fits **2× 128 GB DGX Sparks** with **~30+ GiB/Spark** left for OS + KV cache and zero offline EXL3 calibration job.
 
 ---
 
@@ -165,6 +214,8 @@ All three TP8 presets (`--preset lossless|fast|turbo`) now default to `MXFP8_PRE
 - `0015-ml5-mtp-fast-argmax-and-draft-lmhead.patch`: 3-bit (`uint3 g128`) and 2-bit (`uint2 g64`) online Humming quantization for the MTP draft `lm_head` (`--mtp-draft-bits 3|2`) + local argmax hook (`--use-local-argmax`).
 - `0016-ml5-tp8-k64-nvfp4-and-shard-routed-up.patch`: Relax `aligned_4bit` (`mxfp4_routed_experts.py`) and `MistralLatentMoE._shard_routed_up` (`moe.py`) from `% 128 == 0` to `% 64 == 0`, unlocking NVFP4 on all 40 GDP `self_attn.o_proj` layers (`217 → 257` NVFP4 linears) plus `shard_routed_up` (`1536/8 = 192`) and `overlap_shared` on 8-Spark TP8.
 - `0017-ml5-parser-cache-fast-plain-chat-and-local-argmax.patch`: Cache `_build_drop_info` in `streaming_parser_engine.py` (`MistralParser` init `69.85 → 0.07 ms`, cutting `c=1` TTFT `0.56s → 0.15s`), skip redundant plain-chat Lark grammar when `VLLM_ML5_SKIP_PLAIN_CHAT_GRAMMAR=1` (preserving tools & `response_format`), and fix `ParallelLMHead.shard_indices.org_vocab_start_index` in `mtp.py:449,455` for `--use-local-argmax`.
+- `0018-ml5-hybrid-mxfp8-prefill-batch-shard-and-warmup.patch`: Hybrid NVFP4 decode (`M<128`) + block-32 `B12xMxfp8` prefill (`M>=128`), `compute_logits_local` on `MistralLarge5ForCausalLM` & `MistralLarge5ForConditionalGeneration` for `--enable-batch-sharded-sampling`, and `_ml5_sparse_mqa_warmup` eliminating `_sparse_mqa_bf16_split_kernel` runtime JIT spikes.
+- `0019-ml5-gated-lenient-and-humming-3bit-moe.patch`: Smart per-request gated lenient rejection (`VLLM_SPEC_LENIENT_GATED=1` forces exact `0.0` on greedy/tools/JSON) and online Humming 3-bit routed MoE requantization (`VLLM_ML5_MOE_3BIT`, e.g. `uint3_g64_h64`).
 
 ---
 
@@ -196,6 +247,13 @@ All three TP8 presets (`--preset lossless|fast|turbo`) now default to `MXFP8_PRE
 | Stage N1b (`fast-v9` 8× 1M Lossless `greedy+block+local_argmax, mdb=3`) | 73.9 (158.3ms) | 84.4 | 75.7 | 95.2 (4206.2ms) | 167.4 (377.2ms) | 256.9 (564.0ms) |
 | Stage N2 (`fast-v9` 8× 1M Fast `--preset fast`: `top_k=6, ld=0.6, MTP=4`) | **90.7** (156.7ms) | 94.3 | 92.3 | 112.0 (4242.7ms) | 199.9 (397.8ms) | 278.0 (**562.4ms**) |
 | **Stage N3 (`fast-v9` 8× 1M Turbo `--preset turbo`: `top_k=6, min_p=0.25, min_k=3, ld=1.1, MTP=5`)** | 88.7 (164.3ms) | **101.3** | 93.5 | **115.7** (**3910.3ms**) | 185.6 (380.7ms) | 271.1 (619.3ms) |
+| Stage O1 (`fast-v10` 8× 1M Lossless, PDL + `mxfp8-prefill-m=128`) | 90.1 (158.8ms) | 93.4 | 91.7 | 101.9 (4913.8ms) | 177.3 (338.6ms) | 252.8 (644.1ms) |
+| Stage O2 (`fast-v10` 8× 1M Lossless + `batch-sharded-sampling`) | 83.0 (161.2ms) | 88.9 | 89.8 | 104.3 (4723.3ms) | 182.5 (419.2ms) | 275.0 (597.7ms) |
+| Stage O3 (`fast-v10` 8× 1M Fast `--preset fast`) | 91.2 (153.1ms) | 98.5 | **105.5** | 108.3 (4552.4ms) | 215.1 (326.6ms) | 281.9 (630.2ms) |
+| Stage O4 (`fast-v10` 8× 1M Turbo `--preset turbo`) | 90.9 (176.3ms) | **108.4** | 82.0 | 110.5 (4251.2ms) | 199.4 (325.4ms) | 277.6 (542.9ms) |
+| Stage P1 (`fast-v11` 8× 1M Smart MXFP4 `--preset smart`) | 82.1 (164.6ms) | 88.6 | 87.1 | 95.1 (4929.9ms) | 206.6 (388.5ms) | 294.8 (610.5ms) |
+| **Stage P2 (`fast-v11` 8× 1M Lossless + `uint3_g64_h64` 3-bit MoE — LIVE)** | **94.4** (158.4ms) | 99.4 | 93.5 | 112.5 (5037.0ms) | 199.1 (446.8ms) | 291.0 (621.1ms) |
+| **Stage P3 (`fast-v11` 8× 1M Smart + `uint3_g64_h64` 3-bit MoE)** | 84.1 (156.1ms) | 91.0 | 101.4 | **113.1** (4675.5ms) | **225.1** (358.2ms) | **323.2** (594.2ms) |
 
 Cumulative speedup Baseline (4× `preview`) → **Stage N1c** (1M Lossless) / **Stage N2, N3 & M2, M3** (`top_k=6`):
 `3.68x–3.83x` prose-low (`4.65x` TTFT) · `3.41x–3.91x` prose-high · `3.50x–4.20x` code · `3.22x–3.74x` 4k · `2.78x–3.24x` `c=4` · `2.90x–3.07x` `c=8`.

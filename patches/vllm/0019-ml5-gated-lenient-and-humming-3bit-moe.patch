@@ -1,0 +1,211 @@
+diff --git a/vllm/v1/worker/gpu/model_runner.py b/vllm/v1/worker/gpu/model_runner.py
+index 8dc1aaa..e64dee3 100644
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -25,6 +25,7 @@ from copy import deepcopy
+ from dataclasses import replace
+ from typing import Any, NamedTuple
+ 
++import os
+ import numpy as np
+ import torch
+ import torch.nn as nn
+@@ -1845,11 +1846,24 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+             # Rejection sampling for spec decoding.
+             assert self.rejection_sampler is not None
+             assert self.speculator is not None
++            constrained_req_mask = None
++            if (
++                os.environ.get("VLLM_SPEC_LENIENT_GATED", "0") == "1"
++                and grammar_output is not None
++                and grammar_output.structured_output_request_ids
++            ):
++                constrained_set = set(grammar_output.structured_output_request_ids)
++                constrained_req_mask = torch.tensor(
++                    [rid in constrained_set for rid in input_batch.req_ids],
++                    dtype=torch.bool,
++                    device=self.device,
++                )
+             sampler_output = self.rejection_sampler(
+                 logits,
+                 input_batch,
+                 # Draft logits are needed for probabilistic rejection sampling.
+                 self.speculator.draft_logits,
++                constrained_req_mask=constrained_req_mask,
+             )
+ 
+         if shard_metadata is not None:
+diff --git a/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py b/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
+index bfdc9dc..7972a77 100644
+--- a/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
++++ b/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
+@@ -277,6 +277,7 @@ class RejectionSampler:
+         expanded_idx_mapping: torch.Tensor,
+         expanded_local_pos: torch.Tensor,
+         seq_lens_upper_bound_np: np.ndarray,
++        constrained_req_mask: torch.Tensor | None = None,
+     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+         processed_logits = self.sampler.apply_sampling_params(
+             logits,
+@@ -302,6 +303,7 @@ class RejectionSampler:
+             self.num_speculative_steps,
+             self.synthetic_conditional_rates,
+             draft_temperature=self.sampler.sampling_states.draft_temperature.gpu,
++            constrained_req_mask=constrained_req_mask,
+             use_fp64=self.sampler.use_fp64_gumbel,
+             use_block_verification=self.use_block_verification,
+             fly_window_size=self.fly_window_size,
+@@ -329,6 +331,7 @@ class RejectionSampler:
+         pos: torch.Tensor,
+         max_chunk_logits: int,
+         logprobs_dims: tuple[int, int] | None,
++        constrained_req_mask: torch.Tensor | None = None,
+     ) -> tuple[
+         torch.Tensor,
+         torch.Tensor,
+@@ -378,6 +381,11 @@ class RejectionSampler:
+                 input_batch.expanded_idx_mapping[lo:hi],
+                 input_batch.expanded_local_pos[lo:hi],
+                 input_batch.seq_lens_cpu_upper_bound.numpy()[start:end],
++                constrained_req_mask=(
++                    constrained_req_mask[start:end]
++                    if constrained_req_mask is not None
++                    else None
++                ),
+             )
+             chunk_logprobs = self._get_logprobs_tensors(
+                 sampled,
+@@ -440,6 +448,7 @@ class RejectionSampler:
+         logits: torch.Tensor,
+         input_batch: InputBatch,
+         draft_logits: DraftLogitsCache | None = None,
++        constrained_req_mask: torch.Tensor | None = None,
+     ) -> SamplerOutput:
+         # NOTE(woosuk): We intentionally compute num_nans before sampling to make clear
+         # that num_nans is computed before applying penalties and temperature.
+@@ -469,6 +478,7 @@ class RejectionSampler:
+             pos,
+             chunk_logit_limit,
+             logprobs_dims,
++            constrained_req_mask=constrained_req_mask,
+         )
+ 
+         num_sampled, num_rejected = get_num_sampled_and_rejected(
+diff --git a/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+index d655a5a..8de2981 100644
+--- a/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+@@ -614,6 +614,9 @@ def _rejection_kernel(
+     USE_BLOCK_VERIFICATION: tl.constexpr,
+     FLY_WINDOW_SIZE: tl.constexpr,
+     USE_LENIENT: tl.constexpr,
++    GATED_LENIENT: tl.constexpr,
++    HAS_CONSTRAINED_MASK: tl.constexpr,
++    constrained_req_mask_ptr,
+     draft_temp_ptr,
+     lenient_delta,
+ ):
+@@ -626,6 +629,12 @@ def _rejection_kernel(
+     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
+     draft_temp = tl.load(draft_temp_ptr + req_state_idx).to(tl.float32)
+     is_greedy = temp == 0.0
++    is_constrained = (
++        tl.load(constrained_req_mask_ptr + req_idx) != 0
++        if HAS_CONSTRAINED_MASK
++        else False
++    )
++    eff_delta = tl.where(is_constrained, 0.0, lenient_delta) if GATED_LENIENT else lenient_delta
+ 
+     accepted_length = tl.zeros((), tl.int64)
+     # Freeze the accepted prefix and recovery stats until the window is confirmed.
+@@ -669,7 +678,7 @@ def _rejection_kernel(
+                 if SYNTHETIC_MODE:
+                     rate = tl.load(synthetic_conditional_rates_ptr + i)
+                     accepted = u < rate
+-                elif USE_LENIENT:
++                elif USE_LENIENT and not GATED_LENIENT:
+                     target_max_logit = _compute_global_target_max(
+                         target_local_max_ptr,
+                         target_local_max_stride,
+@@ -730,7 +739,7 @@ def _rejection_kernel(
+                     h = tl.where(denom > 0.0, residual_mass / denom, 1.0)
+                 else:
+                     h = prefix_joint_ratio
+-                thresh = h * tl.exp(lenient_delta) if USE_LENIENT else h
++                thresh = h * tl.exp(eff_delta) if USE_LENIENT else h
+                 accepted_length = tl.where(u <= thresh, i + 1, accepted_length)
+                 tl.store(sampled_ptr + req_idx * sampled_stride + i, draft_sampled)
+             else:
+@@ -773,7 +782,7 @@ def _rejection_kernel(
+                     # Probability ratio test: p(x) > u * q(x)
+                     # Equivalent log form: log_p(x) > log(u) + log_q(x)
+                     accepted = (
+-                        (target_logprob + lenient_delta) > (tl.log(u) + draft_logprob)
++                        (target_logprob + eff_delta) > (tl.log(u) + draft_logprob)
+                         if USE_LENIENT
+                         else target_logprob > tl.log(u) + draft_logprob
+                     )
+@@ -1226,6 +1235,7 @@ def rejection_sample(
+     fly_entropy_top_k: int = 3,
+     skip_masked_vocab_blocks: bool = False,
+     draft_temperature: torch.Tensor | None = None,
++    constrained_req_mask: torch.Tensor | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     assert target_logits.ndim == 2 and target_logits.stride(-1) == 1
+     if draft_temperature is None:
+@@ -1473,6 +1483,9 @@ def rejection_sample(
+         USE_BLOCK_VERIFICATION=use_block_verification,
+         FLY_WINDOW_SIZE=fly_window_size,
+         USE_LENIENT=float(os.environ.get("VLLM_SPEC_LENIENT_DELTA", "0.0")) > 0.0,
++        GATED_LENIENT=os.environ.get("VLLM_SPEC_LENIENT_GATED", "0") == "1",
++        HAS_CONSTRAINED_MASK=constrained_req_mask is not None,
++        constrained_req_mask_ptr=constrained_req_mask,
+         num_warps=1,
+         draft_temp_ptr=draft_temperature,
+         lenient_delta=float(os.environ.get("VLLM_SPEC_LENIENT_DELTA", "0.0")),
+diff --git a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+index 15269e5..54e8d76 100644
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+@@ -199,10 +199,41 @@ class HummingExpertsBase(mk.FusedMoEExpertsModular):
+         stage_moe_weights_for_humming(
+             layer, w13_weight, w2_weight, w13_weight_scale, w2_weight_scale
+         )
++        import os as _os
++        force_ws = None
++        moe_3bit = _os.environ.get("VLLM_ML5_MOE_3BIT", "").strip().lower()
++        if moe_3bit:
++            import humming
++            from humming.schema import HummingWeightSchema
++
++            _3bit_specs = {
++                "uint3_g64_h64": (humming.dtypes.uint3, 64, True, 64),
++                "uint3_g64": (humming.dtypes.uint3, 64, True, 0),
++                "uint3_g128_h64": (humming.dtypes.uint3, 128, True, 64),
++                "uint3_g32_h64": (humming.dtypes.uint3, 32, True, 64),
++                "int3_g64_h64": (humming.dtypes.int3, 64, False, 64),
++            }
++            if moe_3bit not in _3bit_specs:
++                raise ValueError(f"Unsupported VLLM_ML5_MOE_3BIT={moe_3bit!r}; choose from {sorted(_3bit_specs)}")
++            b_dt, gs, has_zp, hbs = _3bit_specs[moe_3bit]
++            force_ws = HummingWeightSchema(
++                b_dtype=b_dt,
++                bs_dtype=humming.dtypes.bfloat16,
++                weight_scale_group_size=gs,
++                weight_scale_type="group",
++                has_zero_point=has_zp,
++                is_fp_zero_point=False,
++                hadamard_block_size=hbs,
++            )
++            logger.info_once(
++                "Requantizing MXFP4 MoE experts online to Humming 3-bit schema: %s",
++                moe_3bit,
++            )
+         convert_to_humming_moe_kernel_format(
+             layer,
+             quant_config={"quant_method": "mxfp4"},
+             input_schema=humming_moe_input_schema(activation_key),
++            force_weight_schema=force_ws,
+             allow_input_schema_fallback=False,
+         )
+         return (
