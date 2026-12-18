@@ -4,9 +4,9 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 
 ## Quick Start
 
-1. **Build the Docker image** (`nemochonk-vllm:fast-v9`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v8` via `Dockerfile.delta-v9`):
+1. **Build the Docker image** (`nemochonk-vllm:fast-v10`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v8` via `Dockerfile.delta-v10`):
    ```bash
-   docker build -t nemochonk-vllm:fast-v9 .
+   docker build -t nemochonk-vllm:fast-v10 .
    ```
 2. **Configure your cluster** on rank 0 (the head node):
    - For **4 Sparks (`TP4`)**:
@@ -60,6 +60,37 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 - Note on `--use-local-argmax` & `fast-v9` (`0017` patch): vLLM's speculator requires `draft_sample_method="greedy"` for `use_local_argmax_reduction`. Patch `0017` fixes `ParallelLMHead.shard_indices.org_vocab_start_index` in `mtp.py:449,455` (unlocking `O(2*tp_size)` draft argmax reduction in `Stage N1b`), caches `_build_drop_info` in `streaming_parser_engine.py` (cutting `MistralParser` init `69.85 → 0.07 ms` and `c=1` TTFT `0.56s → 0.15s`), and skips the redundant plain-chat Lark grammar (`VLLM_ML5_SKIP_PLAIN_CHAT_GRAMMAR=1`, while retaining full Mistral grammar for tools & `response_format`).
 
 ---
+
+## `fast-v10` (`Stage O`) — SM 12.1 PDL, Hybrid `B12xMxfp8` Prefill, Batch-Sharded Sampling & Sparse-MQA Warmup
+
+`nemochonk-vllm:fast-v10` builds on `fast-v9` with Patch `0018` (`patches/vllm/0018-ml5-hybrid-mxfp8-prefill-batch-shard-and-warmup.patch`) and SM 12.1 Programmatic Dependent Launch (`cudaLaunchKernelEx` + `cudaGridDependencySynchronize`) in `csrc/spark_sm121_ops.cu`:
+
+- **SM 12.1 PDL in `wide_read_rms_norm` (`VLLM_ML5_SM121_PDL=1` default, `--no-pdl` to disable):** Preloads `streams`, `weight1`, and `weight2` *before* `cudaGridDependencySynchronize()` on `WRITE==true` calls so the epilogue overlaps SparkNet 1-shot All-Reduce completion.
+- **Hybrid NVFP4 Decode + Block-32 `B12xMxfp8` Prefill (`--mxfp8-prefill-m 128`):** Keeps Humming NVFP4 W4A16 for all decode steps (`M < 128`) and routes `M >= 128` prefills through block-32 MXFP8 tensor cores (`+1.49 GiB/rank`, `3.74M` KV tokens / `3.57x` at 1M ctx, `17/17` `long_ctx_needle`, warm `7.3k`-token TTFT down to **`4,024–4,310 ms`** vs `4,756 ms` in `N1c`).
+- **Native Batch-Sharded Sampling (`--batch-sharded-sampling`):** Implements `compute_logits_local` on `MistralLarge5ForCausalLM` and `MistralLarge5ForConditionalGeneration`, unlocking vLLM's TP-sharded draft/target verification (`+14.4%` raw drafted step throughput at `c=8`: `293.7 → 336.0 drafted/s`, `+6.4%` at `c=4`: `226.2 → 240.6 drafted/s`, `100%` lossless).
+- **Sparse-MQA Triton Split-Kernel Pre-Warm:** Eliminates the `_sparse_mqa_bf16_split_kernel` runtime JIT latency spike on the first long-context prompt.
+
+All three TP8 presets (`--preset lossless|fast|turbo`) now default to `MXFP8_PREFILL_M=128`, `BATCH_SHARDED=1`, and `SM121_PDL=1` (kept opt-in on `launch_tp4.sh` to preserve 4-Spark KV headroom).
+
+| Metric (8× DGX Spark, `1M` ctx, `GMU=0.65`) | `tonyd2wild` Default (4×, MTP 3) | **Stage N1c (`fast-v9` Lossless)** | **Stage O1 (`fast-v10` PDL+MXFP8pre)** | **Stage O2 (`fast-v10` Lossless CHAMPION)** | **Stage O3 (`fast-v10` Fast)** | **Stage O4 (`fast-v10` Turbo)** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GSM8K-50 (`effort=low`)** | 49/50 (44s) | 49/50 (30.30s) | 49/50 (34.10s) | **49/50 (31.76s)** | **49/50 (28.25s)** | **49/50 (30.41s)** |
+| **Functional checks** | 17/17 | **17/17** | **17/17** | **17/17** | 16/17 *(17/17 re-run)* | 16/17 *(17/17 re-run)* |
+| **Quality gate (`quality.py`)** | 5/5 smoke | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** |
+| **`c1 temp=0` decode / e2e (400 tok)** | 55.3 / 42.0 | 83.75 / 81.39 | 81.62 / 79.38 | **87.07 / 84.39** | **87.65 / 84.74** | **93.50 / 90.06** |
+| **`c1 temp=0.3` decode / e2e** | 57.3 / — | 81.52 / 79.27 | **83.90 / 81.35** | 77.24 / 75.01 | 82.70 / 80.14 | **83.74 / 81.00** |
+| **`c4 temp=0.3` per-user / combined** | 38.6 / 71.5 | 42.28 / 158.84 | 42.88 / 166.31 | **44.76 / 170.85** | **51.39 / 196.91** | 48.77 / 185.60 |
+| **`bench.py` `c1_prose` (`low / high`, `t=1.0`)** | — | 87.2 / 88.2 | 90.1 / 93.4 | 83.0 / 88.9 | 91.2 / 98.5 | 90.9 / **108.4** |
+| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | — | 86.7 / 99.4 | 91.7 / 101.9 | 89.8 / 104.3 | **105.5** / 108.3 | 82.0 / **110.5** |
+| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | — | 177.2 / 263.8 | 177.3 / 252.8 | 182.5 / 275.0 | **215.1 / 281.9** | 199.4 / 277.6 |
+| **`c1_4k` (`7.3k` tok) TTFT** | — | 4755.7 ms | 4913.8 ms *(warm 4310–4435)* | 4723.3 ms *(warm 4024–5014)* | 4552.4 ms | **4251.2 ms** |
+| **KV pool (`1M` ctx) / Weights per rank** | 3.39M / 60.92 GiB | 4.00M / 32.43 GiB | 3.80M / 33.92 GiB | **3.74M / 33.84 GiB** | 3.67M / 33.77 GiB | 3.60M / 33.78 GiB |
+| **Free RAM (`MemAvailable`)** | 9.13 / 10.66 GiB | 15–24 GiB | 15–24 GiB | **16–24 GiB** | 15–23 GiB | **16–24 GiB** |
+
+> **At a glance (`Stage O` vs `tonyd2wild` Default 4×, MTP 3):**
+> - **`Stage O2` (`fast-v10` 1M-ctx Lossless Champion):** **+57.5%** `c1 temp=0` decode (**87.07 tok/s**), **+100.9%** `c1` e2e (**84.39 tok/s**), **+138.9%** `c4` combined (**170.85** `t=0.3` / **182.5** `bench.py`, **275.0 tok/s** at `c8`), **104.3 tok/s** `c1_4k` lossless, **+10.4% larger 1M KV pool** (**3.74M / 3.57×**), **−27.1 GiB/rank** weights (**16–24 GiB** free/Spark), **49/50 GSM8K-50 (`31.76s`)** + **17/17 functional**.
+> - **`Stage O3` (`fast-v10` Fast):** New all-time records on **GSM8K-50 (`28.25s`)**, **`c1_code` (`105.5 tok/s`)**, **`c4_short` (`215.1 tok/s`)**, **`c4 t=0.3` (`196.91 tok/s`)**, and **`c8_short` (`281.9 tok/s`)**.
+> - **`Stage O4` (`fast-v10` Turbo):** **+69.1%** `c1 temp=0` decode (**93.50 tok/s** / **90.06** e2e), **108.4 tok/s** `c1_prose_high`, **110.5 tok/s** `c1_4k` (`4251.2 ms` mean TTFT).
 
 ## Side-by-Side Comparison vs `tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark`
 

@@ -1,0 +1,113 @@
+{
+  "url": "http://127.0.0.1:8000/v1/chat/completions",
+  "model": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+  "timestamp": "2026-12-18T21:59:40Z",
+  "functional_17": {
+    "passed": 17,
+    "total": 17,
+    "checks": [
+      {
+        "name": "basic_factual",
+        "passed": true,
+        "elapsed_s": 0.254,
+        "detail": ""
+      },
+      {
+        "name": "streaming_sse",
+        "passed": true,
+        "elapsed_s": 0.603,
+        "detail": ""
+      },
+      {
+        "name": "reasoning_low",
+        "passed": true,
+        "elapsed_s": 0.45,
+        "detail": ""
+      },
+      {
+        "name": "reasoning_high",
+        "passed": true,
+        "elapsed_s": 1.826,
+        "detail": ""
+      },
+      {
+        "name": "max_tokens_cap",
+        "passed": true,
+        "elapsed_s": 0.256,
+        "detail": ""
+      },
+      {
+        "name": "stop_sequence",
+        "passed": true,
+        "elapsed_s": 0.366,
+        "detail": ""
+      },
+      {
+        "name": "json_object_mode",
+        "passed": true,
+        "elapsed_s": 0.458,
+        "detail": ""
+      },
+      {
+        "name": "json_schema_mode",
+        "passed": true,
+        "elapsed_s": 0.482,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_auto",
+        "passed": true,
+        "elapsed_s": 0.47,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_forced",
+        "passed": true,
+        "elapsed_s": 0.878,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_none",
+        "passed": true,
+        "elapsed_s": 0.404,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_multi_turn",
+        "passed": true,
+        "elapsed_s": 0.721,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_parallel",
+        "passed": true,
+        "elapsed_s": 0.454,
+        "detail": ""
+      },
+      {
+        "name": "code_lru_5of5",
+        "passed": true,
+        "elapsed_s": 13.273,
+        "detail": ""
+      },
+      {
+        "name": "code_merge_intervals",
+        "passed": true,
+        "elapsed_s": 2.058,
+        "detail": ""
+      },
+      {
+        "name": "multi_step_math",
+        "passed": true,
+        "elapsed_s": 1.515,
+        "detail": ""
+      },
+      {
+        "name": "long_ctx_needle",
+        "passed": true,
+        "elapsed_s": 0.759,
+        "detail": ""
+      }
+    ]
+  }
+}

@@ -1,0 +1,272 @@
+diff --git a/vllm/model_executor/layers/quantization/online/nvfp4.py b/vllm/model_executor/layers/quantization/online/nvfp4.py
+index 210fd12..6158751 100644
+--- a/vllm/model_executor/layers/quantization/online/nvfp4.py
++++ b/vllm/model_executor/layers/quantization/online/nvfp4.py
+@@ -154,6 +154,100 @@ direct_register_custom_op(
+ )
+ 
+ 
++_HYBRID_MXFP8_LAYERS: dict[int, tuple[Module, Any]] = {}
++
++
++class _HybridMxfp8WarmupProvider:
++    def __init__(self, threshold: int) -> None:
++        self.threshold = threshold
++
++    def get_b12x_warmup_unit(
++        self,
++        layer: torch.nn.Module,
++        token_counts: tuple[int, ...],
++        output_dtype: torch.dtype,
++    ):
++        from vllm.utils.b12x import B12xWarmupUnit, get_b12x_mxfp8_linear
++        from vllm.utils.torch_utils import current_stream
++
++        counts = tuple(t for t in token_counts if t >= self.threshold)
++        if not counts:
++            fallback = max(
++                self.threshold,
++                max(token_counts) if token_counts else self.threshold,
++            )
++            counts = (fallback,)
++        packed_weight = layer.b12x_mxfp8_packed_weight
++        device = torch.device(packed_weight.weight.values.device)
++
++        def compile() -> None:
++            mxfp8 = get_b12x_mxfp8_linear()
++            assert mxfp8 is not None
++            for tokens in counts:
++                source = torch.zeros(
++                    (tokens, int(packed_weight.in_features)),
++                    dtype=output_dtype,
++                    device=device,
++                )
++                mxfp8.mm(
++                    source,
++                    packed_weight,
++                    expected_m=max(1, int(tokens)),
++                    stream=current_stream().cuda_stream,
++                )
++
++        return B12xWarmupUnit(
++            name="MXFP8",
++            key=(
++                type(self),
++                device,
++                int(packed_weight.in_features),
++                int(packed_weight.padded_in_features),
++                int(packed_weight.out_features),
++                output_dtype,
++            ),
++            compile=compile,
++        )
++
++
++def _ml5_hybrid_nvfp4_mxfp8_linear(
++    x: torch.Tensor,
++    bias: torch.Tensor | None,
++    layer_id: int,
++    out_features: int,
++    threshold: int,
++) -> torch.Tensor:
++    del out_features
++    layer, kernel = _HYBRID_MXFP8_LAYERS[layer_id]
++    k = x.shape[-1]
++    m = x.numel() // k if k > 0 else 0
++    if m >= threshold:
++        from vllm.model_executor.kernels.linear.mxfp8.b12x import (
++            _apply_b12x_mxfp8_packed_linear,
++        )
++
++        return _apply_b12x_mxfp8_packed_linear(layer, x, bias)
++    return kernel.apply_weights(layer, x, bias)
++
++
++def _ml5_hybrid_nvfp4_mxfp8_linear_fake(
++    x: torch.Tensor,
++    bias: torch.Tensor | None,
++    layer_id: int,
++    out_features: int,
++    threshold: int,
++) -> torch.Tensor:
++    del bias, layer_id, threshold
++    return x.new_empty((*x.shape[:-1], out_features))
++
++
++direct_register_custom_op(
++    op_name="ml5_hybrid_nvfp4_mxfp8_linear",
++    op_func=_ml5_hybrid_nvfp4_mxfp8_linear,
++    fake_impl=_ml5_hybrid_nvfp4_mxfp8_linear_fake,
++)
++
++
+ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+     """Online weight-only NVFP4 (W4A16) linear method.
+ 
+@@ -241,6 +335,46 @@ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+             draft_mod.locks = torch.zeros((4096,), dtype=torch.int32, device=w_bf16.device)
+             layer._mtp_draft_lmhead = draft_mod
+ 
++        mxfp8_thresh = int(os.environ.get("VLLM_ML5_NVFP4_MXFP8_PREFILL_M", "0"))
++        if (
++            mxfp8_thresh > 0
++            and not isinstance(layer, ParallelLMHead)
++            and weight.shape[0] >= 1024
++            and weight.shape[1] >= 1024
++            and weight.shape[1] % 32 == 0
++        ):
++            from vllm.model_executor.kernels.linear.mxfp8.b12x import (
++                B12xMxfp8LinearKernel,
++            )
++            from vllm.model_executor.layers.quantization.utils.mxfp8_utils import (
++                MXFP8_BLOCK_SIZE,
++                mxfp8_e4m3_quantize,
++            )
++            from vllm.utils.b12x import (
++                get_b12x_mxfp8_linear,
++                reuse_packed_weight_storage,
++            )
++
++            if B12xMxfp8LinearKernel.is_supported()[0]:
++                mxfp8 = get_b12x_mxfp8_linear()
++                assert mxfp8 is not None
++                out_f, in_f = int(weight.shape[0]), int(weight.shape[1])
++                scale_k = in_f // MXFP8_BLOCK_SIZE
++                w_fp8, w_scale = mxfp8_e4m3_quantize(weight.contiguous())
++                packed_w = mxfp8.pack_weight(
++                    w_fp8[:out_f, :in_f].detach(),
++                    w_scale[:out_f, :scale_k].detach(),
++                )
++                layer.b12x_mxfp8_packed_weight = reuse_packed_weight_storage(
++                    getattr(layer, "b12x_mxfp8_packed_weight", None),
++                    packed_w,
++                )
++                layer._mxfp8_prefill_m = mxfp8_thresh
++                layer._mxfp8_out_features = out_f
++                _HYBRID_MXFP8_LAYERS[id(layer)] = (layer, self.kernel)
++                layer.b12x_warmup_provider = _HybridMxfp8WarmupProvider(mxfp8_thresh)
++                del w_fp8, w_scale
++
+         amax = amax_for_tp_weight_quant(
+             weight_amax(weight).float().reshape(1), _is_tp_sharded(layer)
+         )
+@@ -283,6 +417,11 @@ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+         x: torch.Tensor,
+         bias: torch.Tensor | None = None,
+     ) -> torch.Tensor:
++        mxfp8_thresh = getattr(layer, "_mxfp8_prefill_m", 0)
++        if mxfp8_thresh > 0:
++            return torch.ops.vllm.ml5_hybrid_nvfp4_mxfp8_linear(
++                x, bias, id(layer), layer._mxfp8_out_features, mxfp8_thresh
++            )
+         thresh = getattr(layer, "_b12x_prefill_m", 0)
+         if thresh > 0:
+             return torch.ops.vllm.ml5_hybrid_nvfp4_linear(
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/model.py b/vllm/models/mistral/mistral_large5/nvidia/model.py
+index 9aec288..e6722c3 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/model.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/model.py
+@@ -1162,6 +1162,15 @@ class MistralLarge5ForCausalLM(
+     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
+         return self.logits_processor(self.lm_head, hidden_states)
+ 
++    def compute_logits_local(
++        self, hidden_states: torch.Tensor
++    ) -> torch.Tensor:
++        logits = self.logits_processor(
++            self.lm_head, hidden_states, skip_gather=True
++        )
++        assert logits is not None
++        return logits
++
+     def _packed_weights_mapper(self) -> WeightsMapper:
+         stacked: dict[str, tuple[str, int | str]] = {}
+         for idx, spec in enumerate(self.model.layer_specs):
+@@ -1252,6 +1261,11 @@ class MistralLarge5ForConditionalGeneration(
+             )
+         self._sync_moe_metadata_from_language_model()
+ 
++    def compute_logits_local(
++        self, hidden_states: torch.Tensor
++    ) -> torch.Tensor:
++        return self.language_model.compute_logits_local(hidden_states)
++
+     def _sync_moe_metadata_from_language_model(self) -> None:
+         lm = self.language_model
+         self.expert_weights = lm.expert_weights
+diff --git a/vllm/model_executor/warmup/kernel_warmup.py b/vllm/model_executor/warmup/kernel_warmup.py
+index d94c100..c277060 100644
+--- a/vllm/model_executor/warmup/kernel_warmup.py
++++ b/vllm/model_executor/warmup/kernel_warmup.py
+@@ -290,6 +290,63 @@ def _rocm_aiter_gemm_warmup(worker: "Worker") -> None:
+     )
+ 
+ 
++def _ml5_sparse_mqa_warmup(worker: "Worker") -> None:
++    if not current_platform.is_cuda():
++        return
++    if "vllm.models.mistral.mistral_large5" not in sys.modules:
++        return
++    try:
++        from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa import (
++            MistralSparseMQAAttention,
++        )
++        from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_fp8_cache import (
++            FP8_ROW_BYTES,
++        )
++        from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_triton import (
++            triton_sparse_mqa_fp8_fwd,
++            triton_sparse_mqa_fwd,
++        )
++    except Exception:
++        return
++
++    model = worker.get_model()
++    sample_mod = None
++    for mod in model.modules():
++        if isinstance(mod, MistralSparseMQAAttention):
++            sample_mod = mod
++            break
++    if sample_mod is None:
++        return
++
++    h_q = int(getattr(sample_mod, "num_heads", 0))
++    head_dim = int(getattr(sample_mod, "head_dim", 0))
++    if h_q <= 0 or head_dim <= 0:
++        return
++    device = worker.device
++    sm_scale = head_dim**-0.5
++
++    with _outside_kv_cache_transient_window(worker), torch.inference_mode():
++        q = torch.zeros((4, h_q, head_dim), dtype=torch.bfloat16, device=device)
++        kv_bf16 = torch.zeros(
++            (256, 1, 2 * head_dim), dtype=torch.bfloat16, device=device
++        )
++        kv_fp8 = torch.zeros(
++            (256, 1, FP8_ROW_BYTES), dtype=torch.uint8, device=device
++        )
++        indices = torch.zeros((4, 1, 128), dtype=torch.int32, device=device)
++        topk_len = torch.full((4,), 128, dtype=torch.int32, device=device)
++        for num_splits in (1, 2, 4, 8, 16):
++            for tl_arg in (None, topk_len):
++                triton_sparse_mqa_fwd(
++                    q, kv_bf16, indices, sm_scale, topk_length=tl_arg, num_splits=num_splits
++                )
++                triton_sparse_mqa_fp8_fwd(
++                    q, kv_fp8, indices, sm_scale, topk_length=tl_arg, num_splits=num_splits
++                )
++        torch.accelerator.synchronize()
++    logger.info_once("Warmed up MistralLarge5 sparse-MQA Triton split kernels.")
++
++
+ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
+     from vllm.model_executor.warmup.step5_dsa_warmup import step5_dsa_warmup
+ 
+@@ -383,6 +440,7 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
+                 deep_gemm_warmup(model, max_tokens)
+ 
+     b12x_warmup(worker, cudagraph_capture_sizes)
++    _ml5_sparse_mqa_warmup(worker)
+ 
+     # The MSA kernels, and the CuTe DSL their modules import, are CUDA-only.
+     # Only MiniMax-M3 has MSA layers, and its package is loaded iff it is served.

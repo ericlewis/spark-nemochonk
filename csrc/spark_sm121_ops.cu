@@ -5,6 +5,8 @@
 #include <cuda_fp8.h>
 #include <stdint.h>
 #include <math.h>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -268,7 +270,34 @@ __global__ void wide_read_rms_norm_kernel(
     }
     __syncthreads();
 
-    // Up to ceil(5632 / (256*8)) = 3 chunks per thread
+    // Up to ceil(5632 / (256*8)) = 3 chunks per thread.
+    // Under PDL (WRITE==true), preload streams & norm weights BEFORE waiting on
+    // the producer grid (SparkNet 1-shot AR) which produces `update`.
+    uint4 s_buf[3][NUM_STREAMS];
+    uint4 w1_buf[3];
+    uint4 w2_buf[3];
+    if constexpr (WRITE) {
+        #pragma unroll
+        for (int it = 0; it < 3; ++it) {
+            int c = tid + it * 256;
+            if (c < H_vec) {
+                #pragma unroll
+                for (int s = 0; s < NUM_STREAMS; ++s) {
+                    s_buf[it][s] = streams[(size_t)row * streams_stride_vec + (size_t)s * H_vec + c];
+                }
+                if constexpr (STORE_NORMED) {
+                    w1_buf[it] = weight1[c];
+                }
+                if constexpr (READ2 && STORE_NORMED2) {
+                    w2_buf[it] = weight2[c];
+                }
+            }
+        }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+        cudaGridDependencySynchronize();
+#endif
+    }
+
     float m1[3][8];
     float m2[3][8];
     float sq1 = 0.0f, sq2 = 0.0f;
@@ -300,7 +329,7 @@ __global__ void wide_read_rms_norm_kernel(
 
             #pragma unroll
             for (int s = 0; s < NUM_STREAMS; ++s) {
-                uint4 sv = streams[(size_t)row * streams_stride_vec + (size_t)s * H_vec + c];
+                uint4 sv = WRITE ? s_buf[it][s] : streams[(size_t)row * streams_stride_vec + (size_t)s * H_vec + c];
                 float2 s0 = decode_bf16x2(sv.x); float2 s1 = decode_bf16x2(sv.y);
                 float2 s2 = decode_bf16x2(sv.z); float2 s3 = decode_bf16x2(sv.w);
                 float xs[8] = {s0.x, s0.y, s1.x, s1.y, s2.x, s2.y, s3.x, s3.y};
@@ -367,7 +396,7 @@ __global__ void wide_read_rms_norm_kernel(
         int c = tid + it * 256;
         if (c < H_vec) {
             if constexpr (STORE_NORMED) {
-                uint4 wv = weight1[c];
+                uint4 wv = WRITE ? w1_buf[it] : weight1[c];
                 float2 w0 = decode_bf16x2(wv.x); float2 w1 = decode_bf16x2(wv.y);
                 float2 w2 = decode_bf16x2(wv.z); float2 w3 = decode_bf16x2(wv.w);
                 float ws[8] = {w0.x, w0.y, w1.x, w1.y, w2.x, w2.y, w3.x, w3.y};
@@ -380,7 +409,7 @@ __global__ void wide_read_rms_norm_kernel(
                 out1[(size_t)row * out1_stride_vec + c] = make_uint4(p[0], p[1], p[2], p[3]);
             }
             if constexpr (READ2 && STORE_NORMED2) {
-                uint4 wv = weight2[c];
+                uint4 wv = WRITE ? w2_buf[it] : weight2[c];
                 float2 w0 = decode_bf16x2(wv.x); float2 w1 = decode_bf16x2(wv.y);
                 float2 w2 = decode_bf16x2(wv.z); float2 w3 = decode_bf16x2(wv.w);
                 float ws[8] = {w0.x, w0.y, w1.x, w1.y, w2.x, w2.y, w3.x, w3.y};
@@ -521,10 +550,38 @@ void wide_read_rms_norm(
     int us = write ? (int)update->stride(0) / 8 : 0;
     int es = extra ? (int)extra_update->stride(0) / 8 : 0;
 
-    #define LAUNCH_WR(WR, EX, S1, R2, S2) \
-        wide_read_rms_norm_kernel<3, WR, EX, S1, R2, S2><<<M, 256, 0, stream>>>( \
-            sp, rl1, w1p, o1p, rl2, w2p, o2p, up, ep, wlp, retp, nsp, \
-            ss, os1, os2, us, es, H_vec, (float)eps1, (float)eps2, (float)max_forget)
+    static const bool use_pdl = []() {
+        const char* env = std::getenv("VLLM_ML5_SM121_PDL");
+        return env == nullptr || std::strcmp(env, "0") != 0;
+    }();
+    cudaLaunchConfig_t pdl_cfg{};
+    cudaLaunchAttribute pdl_attr[1]{};
+    pdl_cfg.gridDim = dim3(M, 1, 1);
+    pdl_cfg.blockDim = dim3(256, 1, 1);
+    pdl_cfg.dynamicSmemBytes = 0;
+    pdl_cfg.stream = stream;
+    pdl_attr[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
+    pdl_attr[0].val.programmaticStreamSerializationAllowed = 1;
+    pdl_cfg.attrs = pdl_attr;
+    pdl_cfg.numAttrs = 1;
+
+    #define LAUNCH_WR(WR, EX, S1, R2, S2) do { \
+        if constexpr (WR) { \
+            if (use_pdl) { \
+                cudaLaunchKernelEx(&pdl_cfg, wide_read_rms_norm_kernel<3, WR, EX, S1, R2, S2>, \
+                    sp, rl1, w1p, o1p, rl2, w2p, o2p, up, ep, wlp, retp, nsp, \
+                    ss, os1, os2, us, es, H_vec, (float)eps1, (float)eps2, (float)max_forget); \
+            } else { \
+                wide_read_rms_norm_kernel<3, WR, EX, S1, R2, S2><<<M, 256, 0, stream>>>( \
+                    sp, rl1, w1p, o1p, rl2, w2p, o2p, up, ep, wlp, retp, nsp, \
+                    ss, os1, os2, us, es, H_vec, (float)eps1, (float)eps2, (float)max_forget); \
+            } \
+        } else { \
+            wide_read_rms_norm_kernel<3, WR, EX, S1, R2, S2><<<M, 256, 0, stream>>>( \
+                sp, rl1, w1p, o1p, rl2, w2p, o2p, up, ep, wlp, retp, nsp, \
+                ss, os1, os2, us, es, H_vec, (float)eps1, (float)eps2, (float)max_forget); \
+        } \
+    } while (0)
 
     int key = ((int)write << 4) | ((int)extra << 3) | ((int)store_normed1 << 2) | ((int)read2 << 1) | ((int)(read2 && store_normed2));
     switch (key) {

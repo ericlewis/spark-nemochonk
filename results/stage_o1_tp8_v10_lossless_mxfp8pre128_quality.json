@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 3.266,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 392,
+      "completion_tokens": 354,
+      "completion_tokens_details": {
+        "reasoning_tokens": 253
+      }
+    },
+    "reasoning_len": 575,
+    "content": "Using repeated squaring:\n\n1. \\(17^2 = 289 \\equiv 289 - 2(97) = 95 \\equiv -2 \\pmod{97}\\).\n2. \\(17^4 = (17^2)^2 \\equiv (-2)^2 = 4 \\pmod{97}\\).\n3. \\(17^5 = 17^4 \\cdot 17 \\equiv 4 \\cdot 17 = 68 \\pmod{97}\\).\n\n68",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 7.762,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 904,
+      "completion_tokens": 826,
+      "completion_tokens_details": {
+        "reasoning_tokens": 635
+      }
+    },
+    "reasoning_len": 2810,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "from collections import OrderedDict\n\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        if capacity < 0:\n            raise ValueError(\"capacity must be non-negative\")\n        self.capacity = capacity\n        self._cache = OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key not in self._cache:\n            return -1\n        self._cache.move_to_end(key)\n        return self._cache[key]\n\n    def put(self, key: int, value: int) -> None:\n        if self.capacity == 0:\n            return\n\n        if key in self._cache:\n            self._cache[key] = value\n            self._cache.move_to_end(key)\n            return\n\n        if len(self._cache) == self.capacity:\n            self._cache.popitem(last=False)\n\n        self._cache[key] = value\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 4.176,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 157,
+      "completion_tokens": 54,
+      "completion_tokens_details": {
+        "reasoning_tokens": 32
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "D8nHplGDj",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}

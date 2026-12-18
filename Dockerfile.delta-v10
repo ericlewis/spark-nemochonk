@@ -1,0 +1,9 @@
+FROM nemochonk-vllm:fast-v9
+COPY patches/vllm/0018-ml5-hybrid-mxfp8-prefill-batch-shard-and-warmup.patch /tmp/patches/vllm/
+COPY csrc /tmp/spark_sm121_ops_src
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0018-ml5-hybrid-mxfp8-prefill-batch-shard-and-warmup.patch && \
+    cd /tmp/spark_sm121_ops_src && \
+    rm -rf build *.egg-info && \
+    /opt/venv/bin/python -m pip install --no-build-isolation --no-deps --force-reinstall . && \
+    rm -rf /tmp/patches /tmp/spark_sm121_ops_src
