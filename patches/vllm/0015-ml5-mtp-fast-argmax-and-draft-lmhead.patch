@@ -1,0 +1,132 @@
+diff --git a/vllm/model_executor/layers/quantization/online/nvfp4.py b/vllm/model_executor/layers/quantization/online/nvfp4.py
+index dba6eaf..210fd12 100644
+--- a/vllm/model_executor/layers/quantization/online/nvfp4.py
++++ b/vllm/model_executor/layers/quantization/online/nvfp4.py
+@@ -199,6 +199,48 @@ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+             return
+ 
+         weight = self.get_weight_for_quantization(layer)
++        draft_bits = os.environ.get("VLLM_ML5_MTP_DRAFT_LMHEAD_BITS", "0")
++        if isinstance(layer, ParallelLMHead) and draft_bits in ("2", "3"):
++            import humming
++            from humming.layer import HummingLayerMethod
++            from humming.schema import HummingInputSchema, HummingWeightSchema
++
++            bits = int(draft_bits)
++            gs = 64 if bits == 2 else 128
++            w_dtype = getattr(humming.dtypes, f"uint{bits}")
++            w_bf16 = weight.to(torch.bfloat16).contiguous()
++            q, sc, zp = humming.ops.quant_weight(
++                w_bf16, "bfloat16", str(w_dtype), gs, True, False, True, False, True
++            )
++            qp = humming.ops.pack_weight(q, bits)
++            zp_p = humming.ops.pack_weight(
++                zp.transpose(-2, -1).contiguous(), bits
++            ).transpose(-2, -1).contiguous()
++            draft_mod = Module()
++            draft_mod.register_parameter("weight", torch.nn.Parameter(qp, requires_grad=False))
++            draft_mod.register_parameter("weight_scale", torch.nn.Parameter(sc.to(torch.bfloat16), requires_grad=False))
++            draft_mod.register_parameter("zero_point", torch.nn.Parameter(zp_p, requires_grad=False))
++            w_schema = HummingWeightSchema(
++                b_dtype=w_dtype,
++                bs_dtype=humming.dtypes.bfloat16,
++                weight_scale_group_size=gs,
++                weight_scale_type="group",
++                has_zero_point=True,
++                is_fp_zero_point=False,
++            )
++            in_schema = HummingInputSchema(a_dtype=humming.dtypes.bfloat16, input_quant_mode="none")
++            HummingLayerMethod.prepare_layer_meta(
++                draft_mod,
++                shape_n=int(w_bf16.shape[0]),
++                shape_k=int(w_bf16.shape[1]),
++                weight_schema=w_schema,
++                input_schema=in_schema,
++                torch_dtype=torch.bfloat16,
++            )
++            HummingLayerMethod.transform_humming_layer(draft_mod, allow_inplace=True)
++            draft_mod.locks = torch.zeros((4096,), dtype=torch.int32, device=w_bf16.device)
++            layer._mtp_draft_lmhead = draft_mod
++
+         amax = amax_for_tp_weight_quant(
+             weight_amax(weight).float().reshape(1), _is_tp_sharded(layer)
+         )
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mtp.py b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+index d25fa76..1f0c581 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mtp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+@@ -13,6 +13,7 @@ from transformers import PreTrainedConfig
+ 
+ from vllm.compilation.decorators import support_torch_compile
+ from vllm.config import VllmConfig
++from vllm.distributed import tensor_model_parallel_all_gather
+ from vllm.model_executor.layers.layernorm import RMSNorm
+ from vllm.model_executor.layers.linear import RowParallelLinear
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+@@ -400,9 +401,66 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
+     ) -> torch.Tensor:
+         return self.model(input_ids, positions, hidden_states, inputs_embeds)
+ 
++    def _local_draft_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
++        draft_mod = getattr(self.lm_head, "_mtp_draft_lmhead", None)
++        if draft_mod is None:
++            logits = self.logits_processor._get_logits(
++                hidden_states, self.lm_head, None, skip_gather=True
++            )
++            assert logits is not None
++            return logits
++        from humming.layer import HummingLayerMethod
++
++        flat = hidden_states.reshape(-1, hidden_states.shape[-1]).contiguous()
++        out = HummingLayerMethod.forward_layer(draft_mod, flat)
++        out = out.view(*hidden_states.shape[:-1], -1)
++        head_dtype = self.logits_processor.head_dtype
++        if head_dtype is not None and out.dtype != head_dtype:
++            out = out.to(head_dtype)
++        return out
++
++    def _apply_logits_transform(self, logits: torch.Tensor) -> torch.Tensor:
++        lp = self.logits_processor
++        if lp.soft_cap is not None:
++            logits.div_(lp.soft_cap)
++            logits.tanh_().mul_(lp.soft_cap)
++        if lp.scale != 1.0:
++            logits *= lp.scale
++        return logits
++
+     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
++        if getattr(self.lm_head, "_mtp_draft_lmhead", None) is not None:
++            logits = self._local_draft_logits(hidden_states)
++            if self.lm_head.tp_size > 1:
++                logits = self.logits_processor._gather_logits(logits)
++            if logits is not None:
++                logits = logits[..., : self.logits_processor.org_vocab_size]
++                logits = self._apply_logits_transform(logits)
++            return logits
+         return self.logits_processor(self.lm_head, hidden_states)
+ 
++    def get_top_tokens(self, hidden_states: torch.Tensor) -> torch.Tensor:
++        local_logits = self._local_draft_logits(hidden_states)
++        lp = self.logits_processor
++        if lp.scale < 0:
++            local_logits = self._apply_logits_transform(local_logits)
++        valid_vocab = min(
++            int(local_logits.shape[-1]),
++            max(0, int(lp.org_vocab_size) - int(self.lm_head.vocab_start_index)),
++        )
++        if valid_vocab < local_logits.shape[-1]:
++            local_logits = local_logits.clone()
++            local_logits[..., valid_vocab:] = -float("inf")
++        vals, lidx = local_logits.float().max(dim=-1, keepdim=True)
++        gidx = (lidx + int(self.lm_head.vocab_start_index)).to(torch.int32)
++        if self.lm_head.tp_size == 1:
++            return gidx.squeeze(-1).to(torch.int64)
++        pair = torch.cat([vals, gidx.view(torch.float32)], dim=-1).contiguous()
++        gathered = tensor_model_parallel_all_gather(pair, dim=-1)
++        g = gathered.view(*local_logits.shape[:-1], self.lm_head.tp_size, 2)
++        best = g[..., 0].argmax(dim=-1, keepdim=True)
++        return g[..., 1].view(torch.int32).gather(-1, best).squeeze(-1).to(torch.int64)
++
+     def is_checkpoint_tensor_used(self, name: str) -> bool:
+         return name.startswith("mtp_")
+ 

@@ -1,0 +1,233 @@
+diff --git a/vllm/model_executor/layers/fused_moe/router/gate_linear.py b/vllm/model_executor/layers/fused_moe/router/gate_linear.py
+index 072a9d1..d888565 100644
+--- a/vllm/model_executor/layers/fused_moe/router/gate_linear.py
++++ b/vllm/model_executor/layers/fused_moe/router/gate_linear.py
+@@ -99,9 +99,11 @@ class GateLinear(ReplicatedLinear):
+             and not batch_invariant
+         )
+ 
++        fp8_gate_env = os.environ.get("VLLM_ML5_FP8_GATE") == "1"
++
+         # If fp32 compute is required and no specialized kernel is available,
+         # store weights in fp32 so the fallback linear path computes in fp32.
+-        if force_fp32_compute and not can_use_specialized_kernels and not sm121_bf16_env:
++        if force_fp32_compute and not can_use_specialized_kernels and not sm121_bf16_env and not fp8_gate_env:
+             params_dtype = torch.float32
+ 
+         super().__init__(
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/indexer.py b/vllm/models/mistral/mistral_large5/nvidia/indexer.py
+index fea72a5..d56be53 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/indexer.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/indexer.py
+@@ -657,21 +657,31 @@ class MistralLarge5Indexer(nn.Module):
+ 
+     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+         q_in = self.q_input_norm(hidden_states)
+-        use_sm121_idx = (
++        use_sm121_bf16 = (
+             os.environ.get("VLLM_ML5_SM121_BF16_GEMV") == "1"
+             and hidden_states.dtype == torch.bfloat16
+-            and isinstance(getattr(self.wq_b, "weight", None), torch.Tensor)
+-            and isinstance(getattr(self.wk_weights_proj, "weight", None), torch.Tensor)
+         )
+-        if use_sm121_idx:
++        if (
++            use_sm121_bf16
++            and isinstance(getattr(self.wq_b, "weight", None), torch.Tensor)
++            and self.wq_b.weight.dtype == torch.bfloat16
++        ):
+             import spark_sm121_ops  # noqa: F401
+ 
+             q = torch.ops.spark_sm121.bf16_linear_bf16(q_in, self.wq_b.weight)
++        else:
++            q, _ = self.wq_b(q_in)
++        if (
++            use_sm121_bf16
++            and isinstance(getattr(self.wk_weights_proj, "weight", None), torch.Tensor)
++            and self.wk_weights_proj.weight.dtype == torch.bfloat16
++        ):
++            import spark_sm121_ops  # noqa: F401
++
+             kw = torch.ops.spark_sm121.bf16_linear_bf16(
+                 hidden_states, self.wk_weights_proj.weight
+             )
+         else:
+-            q, _ = self.wq_b(q_in)
+             kw, _ = self.wk_weights_proj(hidden_states)
+         q = q.view(-1, self.n_heads, self.head_dim)
+         k, weights = kw.split([self.head_dim, self.n_heads], dim=-1)
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/moe.py b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+index 17b7407..70f7c0f 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/moe.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+@@ -43,6 +43,80 @@ from vllm.models.mistral.mistral_large5.nvidia.sp_residual import local_router_l
+ from vllm.models.mistral.mistral_large5.nvidia.wide_residual import WideResidualReadout
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
++from vllm.utils.torch_utils import direct_register_custom_op
++
++_SHARED_EXPERT_STREAMS: dict[int, torch.cuda.Stream] = {}
++_OVERLAP_SHARED_REG: dict[int, tuple[nn.Module, torch.cuda.Stream, torch.cuda.Event, torch.cuda.Event]] = {}
++_OVERLAP_SHARED_OUT: dict[int, torch.Tensor] = {}
++
++
++def _get_shared_expert_stream(device: int) -> torch.cuda.Stream:
++    stream = _SHARED_EXPERT_STREAMS.get(device)
++    if stream is None:
++        stream = torch.cuda.Stream(device=device)
++        _SHARED_EXPERT_STREAMS[device] = stream
++    return stream
++
++
++def _ml5_shared_experts_fork(
++    ffn_input: torch.Tensor,
++    dep: torch.Tensor,
++    layer_id: int,
++) -> torch.Tensor:
++    shared_experts, side_s, fork_ev, done_ev = _OVERLAP_SHARED_REG[layer_id]
++    main_s = torch.cuda.current_stream(ffn_input.device)
++    main_s.record_event(fork_ev)
++    side_s.wait_event(fork_ev)
++    with torch.cuda.stream(side_s):
++        out = shared_experts(ffn_input)
++    side_s.record_event(done_ev)
++    _OVERLAP_SHARED_OUT[layer_id] = out
++    return dep.new_empty(0)
++
++
++def _ml5_shared_experts_fork_fake(
++    ffn_input: torch.Tensor,
++    dep: torch.Tensor,
++    layer_id: int,
++) -> torch.Tensor:
++    del ffn_input, layer_id
++    return dep.new_empty(0)
++
++
++def _ml5_shared_experts_join(
++    token: torch.Tensor,
++    ffn_input: torch.Tensor,
++    after: torch.Tensor,
++    layer_id: int,
++    out_dim: int,
++) -> torch.Tensor:
++    del token, after, out_dim
++    _, _, _, done_ev = _OVERLAP_SHARED_REG[layer_id]
++    torch.cuda.current_stream(ffn_input.device).wait_event(done_ev)
++    return _OVERLAP_SHARED_OUT.pop(layer_id)
++
++
++def _ml5_shared_experts_join_fake(
++    token: torch.Tensor,
++    ffn_input: torch.Tensor,
++    after: torch.Tensor,
++    layer_id: int,
++    out_dim: int,
++) -> torch.Tensor:
++    del token, after, layer_id
++    return ffn_input.new_empty((ffn_input.shape[0], out_dim))
++
++
++direct_register_custom_op(
++    op_name="ml5_shared_experts_fork",
++    op_func=_ml5_shared_experts_fork,
++    fake_impl=_ml5_shared_experts_fork_fake,
++)
++direct_register_custom_op(
++    op_name="ml5_shared_experts_join",
++    op_func=_ml5_shared_experts_join,
++    fake_impl=_ml5_shared_experts_join_fake,
++)
+ 
+ RouterBiasSpace = Literal["logit", "score"]
+ 
+@@ -321,6 +395,7 @@ class MistralLatentMoE(nn.Module):
+             num_experts,
+             out_dtype=torch.float32,
+             force_fp32_compute=True,
++            quant_config=quant_config if os.environ.get("VLLM_ML5_FP8_GATE") == "1" else None,
+             prefix=f"{prefix}.gate",
+         )
+         self.router_biases: nn.Parameter | None = (
+@@ -343,6 +418,12 @@ class MistralLatentMoE(nn.Module):
+             and (latent_size % tp_size == 0)
+             and ((latent_size // tp_size) % 128 == 0)
+         )
++        self._overlap_shared_experts = (
++            os.environ.get("VLLM_ML5_OVERLAP_SHARED_EXPERTS") == "1"
++            and self._shard_routed_up
++            and tp_size > 1
++            and current_platform.is_cuda()
++        )
+         self._reduce_results = reduce_results
+         if self._shard_routed_up:
+             self.routed_expert_up_proj: ReplicatedLinear | RowParallelLinear = (
+@@ -406,7 +487,7 @@ class MistralLatentMoE(nn.Module):
+             routed_scale_mode=RoutedScaleMode.ROUTER,
+             router_logits_dtype=torch.float32,
+             routed_experts_cls=ClampedReLU2RoutedExperts,
+-            reduce_results=True,
++            reduce_results=not self._overlap_shared_experts,
+         )
+         self.latent_size = latent_size
+         self.hidden_size = hidden_size
+@@ -418,6 +499,14 @@ class MistralLatentMoE(nn.Module):
+             prefix=f"{prefix}.shared_experts",
+             reduce_results=False if self._shard_routed_up else reduce_results,
+         )
++        if self._overlap_shared_experts:
++            dev_idx = torch.cuda.current_device()
++            _OVERLAP_SHARED_REG[id(self)] = (
++                self.shared_experts,
++                _get_shared_expert_stream(dev_idx),
++                torch.cuda.Event(enable_timing=False),
++                torch.cuda.Event(enable_timing=False),
++            )
+ 
+     def routed_prologue(
+         self,
+@@ -484,6 +573,21 @@ class MistralLatentMoE(nn.Module):
+             router_logits, _ = self.gate(router_input)
+             routed_input, _ = self.routed_expert_down_proj(down_proj_input)
+         routed_output = self.experts(routed_input, router_logits)
++        if self._overlap_shared_experts and scatter is None and isinstance(ffn_input, torch.Tensor):
++            tok = torch.ops.vllm.ml5_shared_experts_fork(ffn_input, routed_output, id(self))
++            routed_output = tensor_model_parallel_all_reduce(routed_output)
++            routed_output = self.routed_expert_norm(routed_output)
++            routed_output, _ = self.routed_expert_up_proj(routed_output)
++            shared_output = torch.ops.vllm.ml5_shared_experts_join(
++                tok, ffn_input, routed_output, id(self), self.hidden_size
++            )
++            combined = routed_output + shared_output
++            if self._reduce_results:
++                combined = tensor_model_parallel_all_reduce(combined)
++                return combined, None
++            return None, combined
++        if self._overlap_shared_experts:
++            routed_output = tensor_model_parallel_all_reduce(routed_output)
+         if scatter is not None:
+             routed_output = scatter(routed_output)
+         routed_output = self.routed_expert_norm(routed_output)
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+index 47c9040..cbc5585 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -581,6 +581,18 @@ class MistralBf16Mxfp4Mxfp8RoutedExpertsConfig(
+         n_dim = getattr(layer, "output_size_per_partition", 0) or getattr(layer, "output_size", 0)
+         aligned_4bit = k_dim > 0 and n_dim > 0 and (k_dim % 128 == 0) and (n_dim % 64 == 0)
+ 
++        if (
++            (os.environ.get("VLLM_ML5_FP8_INDEXER") == "1" and prefix.endswith(".indexer.wq_b"))
++            or (os.environ.get("VLLM_ML5_FP8_GATE") == "1" and prefix.endswith(".mlp.gate"))
++        ) and k_dim > 0 and n_dim > 0 and (k_dim % 16 == 0) and (n_dim % 16 == 0):
++            from vllm.model_executor.layers.quantization.online.fp8 import (
++                SparkSm121Fp8OnlineLinearMethod,
++            )
++
++            sm = SparkSm121Fp8OnlineLinearMethod()
++            sm.out_dtype = sm.input_dtype
++            return sm
++
+         if is_trunk_linear and trunk_4bit in ("nvfp4", "mxfp4") and aligned_4bit:
+             if trunk_4bit == "nvfp4":
+                 from vllm.model_executor.layers.quantization.online.nvfp4 import (

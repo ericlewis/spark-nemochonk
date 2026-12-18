@@ -1,0 +1,25 @@
+# Copy to scripts/nodes.conf.tp8 (or pass NODES_CONF=...) and edit for your 8 DGX Sparks
+# connected over switched 200GbE RoCEv2.
+# Rank 0 is the head node (runs launch_tp8.sh and serves the OpenAI API on :8000).
+# Format: "rank:name:fabric_ip:role:ssh_target[:hf_cache_dir]"
+# Use "local" as ssh_target for the local head node, or user@ip for SSH targets.
+# Omit hf_cache_dir to use HF_CACHE_DIR, or pass a read-only NFS mount path on workers.
+
+SSH_USER="${USER}"
+HF_CACHE_DIR="${HOME}/.cache/huggingface"
+CACHE_DIR="${HOME}/.cache/spark-nemochonk"
+MODEL_DIR="/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc"
+ROCE_HCA="rocep1s0f1,roceP2p1s0f1"
+ROCE_SUBNETS='{"rocep1s0f1":"192.168.100.0/24","roceP2p1s0f1":"192.168.101.0/24"}'
+NCCL_IFNAME="enp1s0f1np1"
+
+NODES=(
+  "0:spark-0:192.168.100.1:head:local:${HF_CACHE_DIR}"
+  "1:spark-1:192.168.100.2:worker:${SSH_USER}@192.168.100.2:${HF_CACHE_DIR}"
+  "2:spark-2:192.168.100.3:worker:${SSH_USER}@192.168.100.3:${HF_CACHE_DIR}"
+  "3:spark-3:192.168.100.4:worker:${SSH_USER}@192.168.100.4:${HF_CACHE_DIR}"
+  "4:spark-4:192.168.100.5:worker:${SSH_USER}@192.168.100.5:/mnt/hf_head"
+  "5:spark-5:192.168.100.6:worker:${SSH_USER}@192.168.100.6:/mnt/hf_head"
+  "6:spark-6:192.168.100.7:worker:${SSH_USER}@192.168.100.7:/mnt/hf_head"
+  "7:spark-7:192.168.100.8:worker:${SSH_USER}@192.168.100.8:/mnt/hf_head"
+)

@@ -1,0 +1,124 @@
+diff --git a/vllm/model_executor/layers/quantization/online/nvfp4.py b/vllm/model_executor/layers/quantization/online/nvfp4.py
+index ea2037a..dba6eaf 100644
+--- a/vllm/model_executor/layers/quantization/online/nvfp4.py
++++ b/vllm/model_executor/layers/quantization/online/nvfp4.py
+@@ -1,6 +1,9 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
++import os
++from typing import Any
++
+ import torch
+ from torch.nn import Module
+ 
+@@ -44,8 +47,10 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
+ )
+ from vllm.model_executor.model_loader.reload.layerwise import get_layerwise_info
+ from vllm.model_executor.offloader import UVAOffloader, get_offloader
++from vllm.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
+ from vllm.model_executor.utils import replace_parameter
+ from vllm.platforms import current_platform
++from vllm.utils.torch_utils import direct_register_custom_op
+ 
+ FLOAT8_E4M3_MAX = torch.finfo(torch.float8_e4m3fn).max
+ NVFP4_BLOCK_SIZE = 16
+@@ -98,6 +103,57 @@ def _pack_nvfp4(
+     return packed, scales
+ 
+ 
++_HYBRID_NVFP4_LAYERS: dict[int, tuple[Module, Any]] = {}
++
++
++def _ml5_hybrid_nvfp4_linear(
++    x: torch.Tensor,
++    bias: torch.Tensor | None,
++    layer_id: int,
++    out_features: int,
++    threshold: int,
++) -> torch.Tensor:
++    del out_features
++    layer, kernel = _HYBRID_NVFP4_LAYERS[layer_id]
++    k = x.shape[-1]
++    m = x.numel() // k if k > 0 else 0
++    if m >= threshold:
++        from vllm.model_executor.kernels.linear.nvfp4.b12x import (
++            _apply_b12x_nvfp4_linear,
++        )
++
++        in_gs = (x.abs().amax().float() / (6.0 * 448.0)).clamp(min=1e-12).reshape(1)
++        inv_in_gs = 1.0 / in_gs
++        alpha = layer.b12x_w_gscale * in_gs
++        return _apply_b12x_nvfp4_linear(
++            x,
++            layer.b12x_weight,
++            layer.b12x_weight_scale,
++            inv_in_gs,
++            alpha,
++            bias,
++        )
++    return kernel.apply_weights(layer, x, bias)
++
++
++def _ml5_hybrid_nvfp4_linear_fake(
++    x: torch.Tensor,
++    bias: torch.Tensor | None,
++    layer_id: int,
++    out_features: int,
++    threshold: int,
++) -> torch.Tensor:
++    del bias, layer_id, threshold
++    return x.new_empty((*x.shape[:-1], out_features))
++
++
++direct_register_custom_op(
++    op_name="ml5_hybrid_nvfp4_linear",
++    op_func=_ml5_hybrid_nvfp4_linear,
++    fake_impl=_ml5_hybrid_nvfp4_linear_fake,
++)
++
++
+ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+     """Online weight-only NVFP4 (W4A16) linear method.
+ 
+@@ -148,6 +204,28 @@ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+         )
+         packed, scales, global_scale = _quantize_nvfp4(weight, amax)
+ 
++        b12x_thresh = int(os.environ.get("VLLM_ML5_NVFP4_B12X_PREFILL_M", "0"))
++        if (
++            b12x_thresh > 0
++            and not isinstance(layer, ParallelLMHead)
++            and weight.shape[0] >= 1024
++            and weight.shape[1] >= 1024
++        ):
++            from vllm.model_executor.kernels.linear.nvfp4.b12x import (
++                B12xNvFp4LinearKernel,
++                _import_b12x_intrinsics,
++            )
++
++            if B12xNvFp4LinearKernel.is_supported()[0]:
++                intrinsics = _import_b12x_intrinsics()
++                assert intrinsics is not None
++                layer.b12x_weight = packed.clone()
++                layer.b12x_weight_scale = intrinsics.swizzle_block_scale(scales.clone())
++                layer.b12x_w_gscale = global_scale.float().reshape(1)
++                layer._b12x_prefill_m = b12x_thresh
++                layer._b12x_out_features = int(weight.shape[0])
++                _HYBRID_NVFP4_LAYERS[id(layer)] = (layer, self.kernel)
++
+         replace_parameter(layer, "weight", packed)
+         replace_parameter(layer, "weight_scale", scales)
+         replace_parameter(layer, "weight_global_scale", global_scale)
+@@ -163,6 +241,11 @@ class Nvfp4WeightOnlyOnlineLinearMethod(OnlineLinearBase):
+         x: torch.Tensor,
+         bias: torch.Tensor | None = None,
+     ) -> torch.Tensor:
++        thresh = getattr(layer, "_b12x_prefill_m", 0)
++        if thresh > 0:
++            return torch.ops.vllm.ml5_hybrid_nvfp4_linear(
++                x, bias, id(layer), layer._b12x_out_features, thresh
++            )
+         return self.kernel.apply_weights(layer, x, bias)
+ 
+ 

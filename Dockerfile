@@ -27,6 +27,9 @@ RUN cd /workspace/vllm && \
     git apply /tmp/patches/vllm/0010-ml5-moe-topk-and-dynamic-pruning.patch && \
     git apply /tmp/patches/vllm/0011-spec-lenient-rejection-delta.patch && \
     git apply /tmp/patches/vllm/0012-ml5-fast-moe-act-fused-mtp-cg-and-warmup-peak.patch && \
+    git apply /tmp/patches/vllm/0013-ml5-hybrid-nvfp4-b12x-prefill.patch && \
+    git apply /tmp/patches/vllm/0014-ml5-overlap-ar-and-fp8-gate-indexer.patch && \
+    git apply /tmp/patches/vllm/0015-ml5-mtp-fast-argmax-and-draft-lmhead.patch && \
     rm -rf /tmp/patches
 
 COPY csrc/ /tmp/csrc/
