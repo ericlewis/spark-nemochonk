@@ -2,6 +2,35 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+show_usage() {
+  cat <<'EOF'
+Usage: ./scripts/launch_tp4.sh [--preset <name>] [options]
+
+Presets (4x 128 GB DGX Sparks):
+  lossless   NVFP4 trunk/lm_head, zero MoE pruning, MTP=3 (Stage J4a: 49/50 GSM8K, 17/17 func,
+             57.6 c1, 116.9-122.3 c4, 199.3 c8)
+  fast       top_k=6, lenient_delta=0.6, MTP=4
+  turbo      top_k=6, min_p=0.25, min_k=3, lenient_delta=1.1, MTP=5
+
+Common options:
+  -h, --help                Show this help and exit
+  --image <tag>             Docker image (default: nemochonk-vllm:fast-v13)
+  --max-model-len <N>       Context length (default: 262144; pass 1048576 --gmu 0.79 for 1M)
+  --gmu, --gpu-memory-utilization <f>  GPU memory utilization (default: 0.78)
+  --moe-3bit <fmt>          Optional online Humming 3-bit MoE (e.g. uint3_g64_h64)
+  --no-sparknet             Disable SparkNet 1-shot RoCE collectives (use NCCL)
+  --model-dir <path>        Override snapshot path inside container
+EOF
+}
+
+for _arg in "$@"; do
+  if [[ "$_arg" == "-h" || "$_arg" == "--help" ]]; then
+    show_usage
+    exit 0
+  fi
+done
+
 NODES_CONF="${NODES_CONF:-${SCRIPT_DIR}/nodes.conf}"
 if [[ ! -f "$NODES_CONF" ]]; then
   echo "Missing cluster config: ${NODES_CONF}" >&2
@@ -155,7 +184,7 @@ run_on_node() {
   if [[ "$target" == "local" ]]; then
     bash -c "$cmd"
   else
-    ssh -o BatchMode=yes "$target" "$cmd"
+    ssh -n -o BatchMode=yes "$target" "$cmd"
   fi
 }
 

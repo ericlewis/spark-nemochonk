@@ -2,6 +2,36 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+show_usage() {
+  cat <<'EOF'
+Usage: ./scripts/launch_tp2.sh [--preset <name>] [options]
+
+Presets (2x 128 GB DGX Sparks, online 3-bit uint3_g64_h64 MoE, zero offline calibration):
+  lossless   Full top_k=10 routing, exact delta=0.0, MTP=3 (Stage Q1: 49/50 GSM8K, 17/17 func,
+             38.0-52.5 c1, 79.2-94.1 c4, 137.5 c8, 495k KV at 262k ctx)
+  smart      Balanced dynamic-spec preset (3/4/3, top_k=8, gated lenient 0.6, 3-bit MoE)
+  fast       top_k=6, lenient_delta=0.6, MTP=4, 3-bit MoE
+  turbo      top_k=6, min_p=0.25, min_k=3, lenient_delta=1.1, MTP=5, 3-bit MoE
+
+Common options:
+  -h, --help                Show this help and exit
+  --image <tag>             Docker image (default: nemochonk-vllm:fast-v13)
+  --max-model-len <N>       Context length (default: 262144)
+  --gmu, --gpu-memory-utilization <f>  GPU memory utilization (default: 0.82)
+  --moe-3bit <fmt>          Online Humming 3-bit MoE (default via presets: uint3_g64_h64)
+  --no-sparknet             Disable SparkNet 1-shot RoCE collectives (use NCCL)
+  --model-dir <path>        Override snapshot path inside container
+EOF
+}
+
+for _arg in "$@"; do
+  if [[ "$_arg" == "-h" || "$_arg" == "--help" ]]; then
+    show_usage
+    exit 0
+  fi
+done
+
 NODES_CONF="${NODES_CONF:-${SCRIPT_DIR}/nodes.conf.tp2}"
 if [[ ! -f "$NODES_CONF" ]]; then
   echo "Missing cluster config: ${NODES_CONF}" >&2
@@ -21,7 +51,7 @@ NCCL_IFNAME="${NCCL_IFNAME:-enp1s0f1np1}"
 
 MASTER_PORT="29501"
 MAX_MODEL_LEN=262144
-GPU_MEM_UTIL="0.85"
+GPU_MEM_UTIL="0.82"
 FP8_TRUNK=0
 FP8_LMHEAD=0
 USE_SPARKNET=1
@@ -129,26 +159,26 @@ while [[ $# -gt 0 ]]; do
           MOE_3BIT="uint3_g64_h64"; MXFP8_PREFILL_M=0; BATCH_SHARDED=1
           ;;
         fast)
-          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SM121_BF16=1; SM121_WIDERES=1; SM121_PDL=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
           SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
-          MTP_DRAFT_BITS=0; MTP_DEPTH=4; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          MTP_DRAFT_BITS=3; MTP_DEPTH=4; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
           MOE_TOPK=6; MOE_MIN_P="0.0"; MOE_MIN_K=2; LENIENT_DELTA="0.6"
-          MXFP8_PREFILL_M=128; BATCH_SHARDED=1
+          MOE_3BIT="uint3_g64_h64"; MXFP8_PREFILL_M=0; BATCH_SHARDED=1
           ;;
         turbo)
-          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SM121_BF16=1; SM121_WIDERES=1; SM121_PDL=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
           SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
-          MTP_DRAFT_BITS=0; MTP_DEPTH=5; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          MTP_DRAFT_BITS=3; MTP_DEPTH=5; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
           MOE_TOPK=6; MOE_MIN_P="0.25"; MOE_MIN_K=3; LENIENT_DELTA="1.1"
-          MXFP8_PREFILL_M=128; BATCH_SHARDED=1
+          MOE_3BIT="uint3_g64_h64"; MXFP8_PREFILL_M=0; BATCH_SHARDED=1
           ;;
         smart)
-          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SM121_BF16=1; SM121_WIDERES=1; SM121_PDL=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
           SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
-          MTP_DRAFT_BITS=0; MTP_DEPTH=5; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
-          DYNAMIC_SPEC="[[1, 1, 5], [2, 4, 4], [5, 32, 3]]"
+          MTP_DRAFT_BITS=3; MTP_DEPTH=4; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          DYNAMIC_SPEC="[[1, 1, 3], [2, 4, 4], [5, 32, 3]]"
           MOE_TOPK=8; MOE_MIN_P="0.0"; MOE_MIN_K=2; LENIENT_DELTA="0.6"; LENIENT_GATED=1
-          MXFP8_PREFILL_M=128; BATCH_SHARDED=1
+          MOE_3BIT="uint3_g64_h64"; MXFP8_PREFILL_M=0; BATCH_SHARDED=1
           ;;
         *) echo "Unknown preset: $2" >&2; exit 2 ;;
       esac

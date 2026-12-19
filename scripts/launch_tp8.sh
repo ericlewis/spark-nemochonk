@@ -2,6 +2,41 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+show_usage() {
+  cat <<'EOF'
+Usage: ./scripts/launch_tp8.sh [--preset <name>] [options]
+
+Presets:
+  champion (alias: r4)  Live Stage R4 1M-ctx champion: int3_g64_h64 MoE, fp8-gate/indexer,
+                        pad_n=128, batch-sharded draft, gated lenient 0.8, 3/4/3 dynamic spec
+                        (49/50 GSM8K-50, 17/17 func, 111-127 c1, 261.8 c4, 402.7 c8, 4.69M KV)
+  smart                 Balanced dynamic-spec preset (3/4/3, top_k=8, gated lenient 0.6)
+  lossless              Native MXFP4 experts, zero pruning, exact delta=0.0, MTP=3
+  fast                  MXFP4 experts, top_k=6, lenient_delta=0.6, MTP=4
+  turbo                 MXFP4 experts, top_k=6, min_p=0.25, min_k=3, lenient_delta=1.1, MTP=5
+
+Common options:
+  -h, --help                Show this help and exit
+  --image <tag>             Docker image (default: nemochonk-vllm:fast-v13)
+  --max-model-len <N>       Context length (default: 1048576)
+  --gmu, --gpu-memory-utilization <f>  GPU memory utilization (default: 0.65)
+  --moe-3bit <fmt>          Online Humming 3-bit MoE (e.g. int3_g64_h64, uint3_g64_h64)
+  --humming-pad-n <N>       Humming MoE N-padding alignment (default: 256; champion: 128)
+  --batch-sharded-draft     Enable batch-sharded probabilistic MTP draft sampling
+  --no-sparknet             Disable SparkNet 1-shot RoCE collectives (use NCCL)
+  --strict-plain-chat-grammar  Keep Lark grammar enabled for plain chat requests
+  --model-dir <path>        Override snapshot path inside container
+EOF
+}
+
+for _arg in "$@"; do
+  if [[ "$_arg" == "-h" || "$_arg" == "--help" ]]; then
+    show_usage
+    exit 0
+  fi
+done
+
 NODES_CONF="${NODES_CONF:-${SCRIPT_DIR}/nodes.conf.tp8}"
 if [[ ! -f "$NODES_CONF" ]]; then
   echo "Missing cluster config: ${NODES_CONF}" >&2
@@ -121,6 +156,16 @@ while [[ $# -gt 0 ]]; do
     --gmu) GPU_MEM_UTIL="$2"; shift 2 ;;
     --preset)
       case "$2" in
+        champion|r4)
+          SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
+          MOE_3BIT="int3_g64_h64"; HUMMING_PAD_N=128
+          FP8_GATE=1; FP8_INDEXER=1
+          MTP_DRAFT_BITS=3; MTP_DEPTH=4; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          DYNAMIC_SPEC="[[1, 1, 3], [2, 4, 4], [5, 32, 3]]"
+          MOE_TOPK=6; MOE_MIN_P="0.15"; MOE_MIN_K=3; LENIENT_DELTA="0.8"; LENIENT_GATED=1
+          MXFP8_PREFILL_M=128; BATCH_SHARDED=1; BATCH_SHARDED_DRAFT=1
+          ;;
         lossless)
           SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
           SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
