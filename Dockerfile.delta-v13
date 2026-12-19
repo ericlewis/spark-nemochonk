@@ -1,0 +1,5 @@
+FROM nemochonk-vllm:fast-v12
+COPY patches/vllm/0021-ml5-batch-shard-triton-warmup.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0021-ml5-batch-shard-triton-warmup.patch && \
+    rm -rf /tmp/patches

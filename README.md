@@ -6,9 +6,9 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 
 ## Quick Start
 
-1. **Build the Docker image** (`nemochonk-vllm:fast-v12`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v11` via `Dockerfile.delta-v12`):
+1. **Build the Docker image** (`nemochonk-vllm:fast-v13`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v12` via `Dockerfile.delta-v13`):
    ```bash
-   docker build -t nemochonk-vllm:fast-v12 .
+   docker build -t nemochonk-vllm:fast-v13 .
    ```
 2. **Configure your cluster** on rank 0 (the head node):
    - For **2 Sparks (`TP2` — online 3-bit `uint3_g64_h64`, zero offline calibration!)**:
@@ -27,13 +27,15 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
      chmod +x scripts/launch_tp8.sh scripts/stop_tp8.sh
      ```
 3. **Launch (choose preset below):**
-   - **8-Spark 1M-Context Production Champion (`Stage R2` — `fast-v12` All-In `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, gated lenient `0.8`, `fp8-gate`, `fp8-indexer`, `mdb=3`, `3/4/3` dynamic spec, `49/50` GSM8K-50 in `30.80s`, `17/17` 1st-try functional, `3/3` quality, `99.53` `c1 t=0` / `104.90` `c1 t=0.3` / `116.5` prose_low / `118.9` prose_high / `119.7` code / `134.4` 4k / `226.26–243.9` `c=4` / `364.7` `c=8`, `27.16 GiB/rank`, `4.50M` KV / `4.29x` at 1M):**
+   - **8-Spark 1M-Context Production Champion (`Stage R4` — `fast-v13` All-In `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, gated lenient `0.8`, `fp8-gate`, `fp8-indexer`, `mdb=3`, `3/4/3` dynamic spec, `--humming-pad-n 128`, `--batch-sharded-draft`, keeping `int3_g64_h64` on MTP layer 52; `49/50` GSM8K-50 in `26.12s`, `17/17` 1st-try functional, `3/3` quality, `0` batch-shard JIT warnings, `111.03` `c1 t=0.3` / `117.4` prose_low / `127.4` prose_high / `123.9` code / `124.5` 4k / `236.22–261.8` `c=4` / **`402.7` `c=8`**, `25.79 GiB/rank`, `4.69M` KV / `4.47x` at 1M):**
      ```bash
      ./scripts/launch_tp8.sh --preset smart \
        --moe-3bit int3_g64_h64 \
        --moe-topk 6 --moe-min-p 0.15 --moe-min-k 3 \
        --lenient-delta 0.8 --lenient-gated \
-       --fp8-gate --fp8-indexer
+       --fp8-gate --fp8-indexer \
+       --humming-pad-n 128 \
+       --batch-sharded-draft
      ```
    - **2-Spark 262k-Context (`Stage Q1` — `fast-v12` layerwise chunked `uint3_g64_h64`, `49/50` GSM8K-50 in `56.37s`, `17/17` 1st-try functional, `3/3` quality, `37.99` `c1 t=0` / `79.16–94.1` `c=4` / `137.5` `c=8`, `89.79 GiB/rank`, `495,794` KV tokens / `1.89x` at `262k`):**
      ```bash
@@ -88,7 +90,9 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 
 ---
 
-## `fast-v12` (`Stage Q1` 2-Spark TP2 & `Stage R` 8-Spark TP8) — Layerwise Chunked 3-Bit Requant + Tier-1/Tier-2 Stack
+## `fast-v13` (`Patch 0021` + `Stage R4`) & `fast-v12` (`Stage Q1` TP2, `Stage R1–R3b` TP8) — Layerwise Chunked 3-Bit Requant + Zero-JIT Batch-Shard Warmup
+
+`nemochonk-vllm:fast-v13` adds Patch `0021` (`patches/vllm/0021-ml5-batch-shard-triton-warmup.patch`), which pre-warms `_pack_sampler_output_kernel` and `_unpack_gathered_output_kernel` inside `kernel_warmup()` across all spec-decode `BLOCK_SIZE` (`1..16`), `num_nans` (`None`/present), and `sampled_token_ids` stride specialization buckets (`==1`, general, `%16==0`). Startup warmup takes `<2 s` and **eliminates 100% of first-request batch-shard Triton JIT latency spikes** (`0` `_pack_sampler_output_kernel`/`_unpack_gathered_output_kernel` warnings on `Stage R4`).
 
 `nemochonk-vllm:fast-v12` adds Patch `0020` (`patches/vllm/0020-ml5-layerwise-3bit-moe-load.patch`), enabling **2-Spark TP2** (`NemoChonk-Flash-422B` on just 2× 128 GB DGX Sparks with zero offline calibration!) and saving an extra **`−3.05 GiB/rank`** on TP8 (`27.16 GiB/rank` in `R2`, `25.63 GiB/rank` in `R3b`, **`4.50–4.71M` KV tokens** at 1M ctx):
 
@@ -97,22 +101,22 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 - **Opt-in Tier-2 stackers:** `--humming-pad-n 128` (`VLLM_ML5_HUMMING_PAD_N`), `--mtp-moe-bits uint2_g64_h64` (`VLLM_ML5_MTP_MOE_BITS`, layer 52 only), and `--batch-sharded-draft` (`VLLM_ML5_BATCH_SHARDED_DRAFT`, CUDA-graph-safe `all_to_all_vocab_shards` draft sampling).
 - **Fixed `--preset smart`:** Defaults to `MTP_DRAFT_BITS=3; MTP_DEPTH=4; DYNAMIC_SPEC="[[1, 1, 3], [2, 4, 4], [5, 32, 3]]"`.
 
-| Metric (`fast-v12`, `1M` ctx TP8 / `262k` TP2) | **Stage Q1 (`2×` TP2 `uint3_g64_h64`)** | **Stage R1 (`8×` Balanced `uint3` `3/4/3`)** | **Stage R2 (`8×` All-In `int3` `3/4/3` — LIVE)** | **Stage R3a (`8×` `top_k=10` + Tier 2)** | **Stage R3b (`8×` `R2` + Tier 2)** |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **GSM8K-50 (`effort=low`)** | **49/50 (56.37s)** | **49/50 (28.21s)** | **49/50 (30.80s)** | **49/50 (28.28s)** | **49/50 (25.86s)** |
-| **Functional checks** | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* |
-| **Quality gate (`quality.py`)** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** |
-| **`c1 temp=0` decode / e2e (400 tok)** | 37.99 / 36.99 | 92.49 / 89.36 | **99.53 / 96.13** | 84.66 / 81.94 | 88.04 / 85.16 |
-| **`c1 temp=0.3` decode / e2e** | 38.70 / 37.55 | 91.30 / 88.35 | **104.90 / 101.17** | 72.54 / 70.48 | 90.90 / 88.03 |
-| **`c4 temp=0.3` per-user / combined** | 20.81 / 79.16 | 51.41 / 196.28 | **58.91 / 226.26** | 50.98 / 186.80 | 58.84 / 220.74 |
-| **`bench.py` `c1_prose` (`low / high`, `t=1.0`)** | 38.4 / 44.0 | 99.5 / 106.7 | **116.5 / 118.9** | 85.8 / 81.0 | 95.4 / 99.9 |
-| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | 41.6 / 52.5 | 97.2 / 119.2 | **119.7 / 134.4** | 96.8 / 104.9 | **119.8** / 104.0 |
-| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | 94.1 / 137.5 | 214.3 / 315.7 | **243.9 / 364.7** | 189.9 / 328.1 | 229.6 / 340.5 |
-| **`c1_4k` (`7.3k` tok) TTFT** | 51367.7 ms *(no MXFP8 prefill)* | 4921.9 ms | **4063.5 ms** | 4502.0 ms | 4342.1 ms |
-| **KV pool / Weights per rank** | 495,794 (`1.89x`) / 89.79 GiB | 4.43M (`4.23x`) / 27.75 GiB | **4.50M (`4.29x`) / 27.16 GiB** | **4.71M (`4.49x`) / 26.17 GiB** | **4.70M (`4.48x`) / 25.63 GiB** |
-| **Free RAM (`MemAvailable` min–max)** | 3.7–4.4 GiB *(use `--gmu 0.82`)* | 15–23 GiB | **15–24 GiB** | 15–24 GiB | 15–22 GiB |
+| Metric (`fast-v12/v13`, `1M` ctx TP8 / `262k` TP2) | **Stage Q1 (`2×` TP2 `uint3`)** | **Stage R1 (`8×` `uint3` `3/4/3`)** | **Stage R2 (`8×` `int3` `3/4/3`)** | **Stage R3a (`8×` `top_k=10`+T2)** | **Stage R3b (`8×` `R2`+T2)** | **Stage R4 (`8×` LIVE `fast-v13`)** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GSM8K-50 (`effort=low`)** | **49/50 (56.37s)** | **49/50 (28.21s)** | **49/50 (30.80s)** | **49/50 (28.28s)** | **49/50 (25.86s)** | **49/50 (26.12s)** |
+| **Functional checks** | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* |
+| **Quality gate (`quality.py`)** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** |
+| **`c1 temp=0` decode / e2e (400 tok)** | 37.99 / 36.99 | 92.49 / 89.36 | **99.53 / 96.13** | 84.66 / 81.94 | 88.04 / 85.16 | 90.39 / 87.06 |
+| **`c1 temp=0.3` decode / e2e** | 38.70 / 37.55 | 91.30 / 88.35 | 104.90 / 101.17 | 72.54 / 70.48 | 90.90 / 88.03 | **111.03 / 106.68** |
+| **`c4 temp=0.3` per-user / combined** | 20.81 / 79.16 | 51.41 / 196.28 | 58.91 / 226.26 | 50.98 / 186.80 | 58.84 / 220.74 | **62.44 / 236.22** |
+| **`bench.py` `c1_prose` (`low / high`, `t=1.0`)** | 38.4 / 44.0 | 99.5 / 106.7 | 116.5 / 118.9 | 85.8 / 81.0 | 95.4 / 99.9 | **117.4 / 127.4** |
+| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | 41.6 / 52.5 | 97.2 / 119.2 | 119.7 / **134.4** | 96.8 / 104.9 | 119.8 / 104.0 | **123.9** / 124.5 |
+| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | 94.1 / 137.5 | 214.3 / 315.7 | 243.9 / 364.7 | 189.9 / 328.1 | 229.6 / 340.5 | **261.8 / 402.7** |
+| **`c1_4k` (`7.3k` tok) TTFT** | 51367.7 ms *(no MXFP8 prefill)* | 4921.9 ms | **4063.5 ms** | 4502.0 ms | 4342.1 ms | 4369.5 ms |
+| **KV pool / Weights per rank** | 495,794 (`1.89x`) / 89.79 GiB | 4.43M (`4.23x`) / 27.75 GiB | 4.50M (`4.29x`) / 27.16 GiB | **4.71M (`4.49x`)** / 26.17 GiB | 4.70M (`4.48x`) / **25.63 GiB** | 4.69M (`4.47x`) / 25.79 GiB |
+| **Free RAM (`MemAvailable` min–max)** | 3.7–4.4 GiB *(use `--gmu 0.82`)* | 15–23 GiB | 15–24 GiB | 15–24 GiB | 15–22 GiB | **15–24 GiB** |
 
-> **Why `Stage R2` is the live champion:** `Stage Q1` beats stock 4-Spark BF16 (`36.8 tok/s`) and `tonyd2wild` 4-Spark `c4` (`71.5 tok/s`) on **just 2 Sparks**. On 8 Sparks, `Stage R2` breaks **100+ tok/s across every single-user benchmark** (`104.9` `t=0.3`, `116.5` `prose_low`, `118.9` `prose_high`, `119.7` `code`, **`134.4` `4k`**, **`243.9` `c4`**, **`364.7` `c8`**) with **`4.50M` KV (`4.29x` at 1M)**, **`49/50` GSM8K-50**, and **`17/17` 1st-try functional**. The `uint2_g64_h64` MTP draft MoE layer in `R3a`/`R3b` hit **`25.86s` GSM8K-50** and **`4.71M` KV** (`25.63 GiB/rank`), but slightly reduced draft acceptance on prose/long-context.
+> **Why `Stage R4` (`fast-v13`) is the live champion:** `Stage Q1` beats stock 4-Spark BF16 (`36.8 tok/s`) and `tonyd2wild` 4-Spark `c4` (`71.5 tok/s`) on **just 2 Sparks**. On 8 Sparks, stacking `--humming-pad-n 128 --batch-sharded-draft` onto `Stage R2` **without** `uint2_g64_h64` on MTP layer 52 kept `R2`'s draft acceptance rate while cutting `896→1024` `w13` padding (`−1.37 GiB/rank`, `+190k` KV tokens → **`4.69M` / `4.47x`** at 1M) and slashing `c=8` draft sampling RoCE/Gumbel overhead by `8×`. **`Stage R4` broke `400+ tok/s` at `c=8` (`402.7 tok/s`, `+10.4%`)**, set new records on **`c1 t=0.3` (`111.03`)**, **`c4 t=0.3` (`62.44 / 236.22`)**, **`c1_prose_low` (`117.4`)**, **`c1_prose_high` (`127.4`)**, **`c1_code` (`123.9`)**, and **`c4_short` (`261.8`)**, hit **`49/50` GSM8K-50 (`26.12s`)** + **`17/17` 1st-try functional**, and logged **`0` batch-shard `jit_monitor` warnings**.
 
 ---
 

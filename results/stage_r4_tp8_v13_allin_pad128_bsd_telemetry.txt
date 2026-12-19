@@ -1,0 +1,36 @@
+=== TAG: stage_r4_tp8_v13_allin_pad128_bsd ===
+timestamp_utc=2026-12-19T01:52:34Z
+--- STARTUP ---
+(Worker_TP0 pid=113) INFO 12-19 01:45:53 [model_runner.py:473] Model loading took 25.79 GiB memory and 256.079956 seconds
+(Worker_TP0 pid=113) INFO 12-19 01:46:24 [kernel_warmup.py:347] Warmed up MistralLarge5 sparse-MQA Triton split kernels.
+(Worker_TP0 pid=113) INFO 12-19 01:46:26 [kernel_warmup.py:407] Warmed up batch-sharded sampler Triton kernels.
+(Worker_TP0 pid=113) INFO 12-19 01:47:43 [model_runner.py:1296] Graph capturing finished in 52 secs, took 3.78 GiB
+(Worker_TP0 pid=113) INFO 12-19 01:47:43 [gpu_worker.py:1272] Free memory on device (99.32/123.18 GiB) on startup. Desired GPU memory utilization is (0.65, 80.07 GiB). Actual usage is 35.53 GiB for consumed memory (weights + non-torch), 1.46 GiB for peak activation, and 3.78 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=42034726503` (39.15 GiB) to fit into requested memory, or `--kv-cache-memory=62699649024` (58.39 GiB) to fully utilize gpu memory. Current kv cache memory in use is 43.08 GiB.
+(Worker_TP0 pid=113) INFO 12-19 01:47:43 [extensible_kv_cache.py:742] Memory after warmup: 61.36 GiB free, 0.01 GiB committed to the KV cache, 1.98 GiB kept for transient activations (1.46 GiB allocated at peak, 1.98 GiB of torch reservation growth); 19623 KV cache blocks (40.14 GiB) fit within the requested 80.07 GiB. Torch may reserve up to 48.64 GiB.
+(EngineCore pid=97) INFO 12-19 01:47:43 [kv_cache_utils.py:1200] GPU KV cache size: 4,690,850 tokens, Maximum concurrency for 1,048,576 tokens per request: 4.47x
+--- JIT_MONITOR_WARNINGS ---
+jit_warning_count=2
+(Worker_TP0 pid=113) WARNING 12-19 01:49:26 [jit_monitor.py:143] Triton kernel JIT compilation during inference: _rejection_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(Worker_TP0 pid=113) WARNING 12-19 01:50:00 [jit_monitor.py:143] Triton kernel JIT compilation during inference: BuildPrefillChunkMetadataKernel.kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+--- SPEC_METRICS_TAIL ---
+(APIServer pid=1) INFO 12-19 01:51:37 [loggers.py:347] Engine 000: Avg prompt throughput: 26.9 tokens/s, Avg generation throughput: 114.4 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 5 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 01:51:37 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.58, Accepted throughput: 70.00 tokens/s, Drafted throughput: 132.90 tokens/s, Accepted: 700 tokens, Drafted: 1329 tokens, Verified: 1329 tokens, Per-position acceptance rate: 0.765, 0.528, 0.287, 0.000, Avg Draft acceptance rate: 52.7%
+(APIServer pid=1) INFO 12-19 01:51:47 [loggers.py:347] Engine 000: Avg prompt throughput: 17.4 tokens/s, Avg generation throughput: 91.6 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 4 reqs, GPU KV cache usage: 0.3%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 01:51:47 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.58, Accepted throughput: 56.09 tokens/s, Drafted throughput: 106.19 tokens/s, Accepted: 561 tokens, Drafted: 1062 tokens, Verified: 1062 tokens, Per-position acceptance rate: 0.757, 0.497, 0.331, 0.000, Avg Draft acceptance rate: 52.8%
+(APIServer pid=1) INFO 12-19 01:51:57 [loggers.py:347] Engine 000: Avg prompt throughput: 1468.3 tokens/s, Avg generation throughput: 35.7 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 1 reqs, GPU KV cache usage: 0.3%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 01:51:57 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.84, Accepted throughput: 23.20 tokens/s, Drafted throughput: 37.80 tokens/s, Accepted: 232 tokens, Drafted: 378 tokens, Verified: 378 tokens, Per-position acceptance rate: 0.841, 0.595, 0.405, 0.000, Avg Draft acceptance rate: 61.4%
+(APIServer pid=1) INFO 12-19 01:52:07 [loggers.py:347] Engine 000: Avg prompt throughput: 753.7 tokens/s, Avg generation throughput: 111.9 tokens/s, Running: 4 reqs, Waiting: 0 reqs, Finished: 2 reqs, GPU KV cache usage: 0.5%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 01:52:07 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.74, Accepted throughput: 70.89 tokens/s, Drafted throughput: 148.89 tokens/s, Accepted: 709 tokens, Drafted: 1489 tokens, Verified: 1489 tokens, Per-position acceptance rate: 0.764, 0.509, 0.366, 0.103, Avg Draft acceptance rate: 47.6%
+(APIServer pid=1) INFO 12-19 01:52:17 [loggers.py:347] Engine 000: Avg prompt throughput: 39.2 tokens/s, Avg generation throughput: 236.4 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 12 reqs, GPU KV cache usage: 0.9%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 01:52:17 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.53, Accepted throughput: 143.49 tokens/s, Drafted throughput: 373.09 tokens/s, Accepted: 1435 tokens, Drafted: 3731 tokens, Verified: 3731 tokens, Per-position acceptance rate: 0.707, 0.453, 0.248, 0.126, Avg Draft acceptance rate: 38.5%
+(APIServer pid=1) INFO 12-19 01:52:27 [loggers.py:347] Engine 000: Avg prompt throughput: 78.4 tokens/s, Avg generation throughput: 382.6 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 8 reqs, GPU KV cache usage: 1.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 01:52:27 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.57, Accepted throughput: 233.47 tokens/s, Drafted throughput: 445.64 tokens/s, Accepted: 2335 tokens, Drafted: 4457 tokens, Verified: 4457 tokens, Per-position acceptance rate: 0.764, 0.498, 0.311, 0.000, Avg Draft acceptance rate: 52.4%
+--- MEM_PER_RANK ---
+rank0 rank0: used=100Gi free=11Gi avail=22Gi
+rank1 rank1: used=101Gi free=5.1Gi avail=21Gi
+rank2 rank2: used=100Gi free=2.9Gi avail=19Gi
+rank3 rank3: used=99Gi free=5.2Gi avail=24Gi
+rank4 rank4: used=105Gi free=4.9Gi avail=15Gi
+rank5 rank5: used=104Gi free=5.8Gi avail=18Gi
+rank6 rank6: used=100Gi free=2.3Gi avail=22Gi
+rank7 rank7: used=99Gi free=4.5Gi avail=24Gi

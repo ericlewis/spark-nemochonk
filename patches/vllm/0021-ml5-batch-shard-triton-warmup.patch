@@ -1,0 +1,78 @@
+diff --git a/vllm/model_executor/warmup/kernel_warmup.py b/vllm/model_executor/warmup/kernel_warmup.py
+--- a/vllm/model_executor/warmup/kernel_warmup.py
++++ b/vllm/model_executor/warmup/kernel_warmup.py
+@@ -347,6 +347,66 @@
+     logger.info_once("Warmed up MistralLarge5 sparse-MQA Triton split kernels.")
+ 
+ 
++def _ml5_batch_shard_warmup(worker: "Worker") -> None:
++    """Pre-compile batch-sharded sampler pack/unpack Triton kernels across all
++    spec-decode BLOCK_SIZE (1..16) and sampled_token_ids stride buckets so
++    dynamic speculative decoding never hits a first-request JIT spike."""
++    if not current_platform.is_cuda():
++        return
++    try:
++        from vllm.v1.worker.gpu.sample.batch_shard import (
++            _pack_sampler_output_kernel,
++            _unpack_gathered_output_kernel,
++        )
++    except Exception:
++        return
++
++    device = worker.device
++    with _outside_kv_cache_transient_window(worker), torch.inference_mode():
++        packed = torch.zeros((2, 20), dtype=torch.int64, device=device)
++        sampled_flat = torch.zeros((32,), dtype=torch.int64, device=device)
++        sampled_out = torch.zeros((2, 16), dtype=torch.int64, device=device)
++        num_sampled = torch.zeros((2,), dtype=torch.int32, device=device)
++        num_rejected = torch.zeros((2,), dtype=torch.int32, device=device)
++        num_nans = torch.zeros((4,), dtype=torch.int32, device=device)
++        cu_num_logits = torch.tensor([0, 1, 2], dtype=torch.int32, device=device)
++        gathered_src_indices = torch.zeros((2,), dtype=torch.int64, device=device)
++        for block_size in (1, 2, 4, 8, 16):
++            for with_nans in (False, True):
++                nans_arg = num_nans if with_nans else None
++                cu_arg = cu_num_logits if with_nans else None
++                # Cover all 3 Triton stride specialization buckets: ==1, general (!=1 & %16!=0), %16==0.
++                # Use contiguous views from sampled_flat so stride(0) == src_cols (column slicing would keep stride 16!).
++                for src_cols in (1, 2, 16):
++                    sampled_in = sampled_flat[: 2 * src_cols].view(2, src_cols)
++                    _pack_sampler_output_kernel[(1,)](
++                        packed,
++                        packed.stride(0),
++                        sampled_in,
++                        sampled_in.stride(0),
++                        num_sampled,
++                        num_rejected,
++                        nans_arg,
++                        cu_arg,
++                        block_size,
++                        min(src_cols, block_size),
++                        BLOCK_SIZE=block_size,
++                    )
++                _unpack_gathered_output_kernel[(1,)](
++                    packed,
++                    packed.stride(0),
++                    gathered_src_indices,
++                    sampled_out,
++                    num_sampled,
++                    num_rejected,
++                    nans_arg,
++                    block_size,
++                    BLOCK_SIZE=block_size,
++                )
++        torch.accelerator.synchronize()
++    logger.info_once("Warmed up batch-sharded sampler Triton kernels.")
++
++
+ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
+     from vllm.model_executor.warmup.step5_dsa_warmup import step5_dsa_warmup
+ 
+@@ -441,6 +501,7 @@
+ 
+     b12x_warmup(worker, cudagraph_capture_sizes)
+     _ml5_sparse_mqa_warmup(worker)
++    _ml5_batch_shard_warmup(worker)
+ 
+     # The MSA kernels, and the CuTe DSL their modules import, are CUDA-only.
+     # Only MiniMax-M3 has MSA layers, and its package is loaded iff it is served.
