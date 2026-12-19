@@ -1,0 +1,391 @@
+diff --git a/vllm/model_executor/layers/quantization/mxfp4.py b/vllm/model_executor/layers/quantization/mxfp4.py
+index 85f3fc8..5d91a77 100644
+--- a/vllm/model_executor/layers/quantization/mxfp4.py
++++ b/vllm/model_executor/layers/quantization/mxfp4.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
++import os
+ from collections.abc import Iterator
+ from types import MethodType
+ from weakref import WeakMethod
+@@ -531,6 +532,10 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+     def __init__(self, moe: FusedMoEConfig, activation_key: QuantKey | None = None):
+         super().__init__(moe)
+         self.weight_dtype = "mxfp4"
++        self.uses_meta_device = bool(
++            os.environ.get("VLLM_ML5_MOE_3BIT", "").strip()
++            or os.environ.get("VLLM_ML5_MTP_MOE_BITS", "").strip()
++        )
+         self.activation_key = _resolve_activation_key(activation_key)
+         self.is_k3_situ_aiter = False
+         self.mxfp4_backend, self.experts_cls = self._select_backend()
+@@ -685,7 +690,15 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+ 
+         # Fused gate_up_proj (column parallel)
+         w13_weight = torch.nn.Parameter(
+-            torch.zeros(
++            torch.empty(
++                num_experts,
++                self.moe.w13_num_shards * intermediate_size_per_partition,
++                hidden_size // 2,
++                dtype=weight_dtype,
++                device="meta",
++            )
++            if self.uses_meta_device
++            else torch.zeros(
+                 num_experts,
+                 self.moe.w13_num_shards * intermediate_size_per_partition,
+                 hidden_size // 2,
+@@ -698,7 +711,15 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+         set_weight_attrs(w13_weight, {"weight_loader": weight_loader})
+ 
+         w13_weight_scale = torch.nn.Parameter(
+-            torch.zeros(
++            torch.empty(
++                num_experts,
++                self.moe.w13_num_shards * intermediate_size_per_partition,
++                hidden_size // mxfp4_block,
++                dtype=scale_dtype,
++                device="meta",
++            )
++            if self.uses_meta_device
++            else torch.zeros(
+                 num_experts,
+                 self.moe.w13_num_shards * intermediate_size_per_partition,
+                 hidden_size // mxfp4_block,
+@@ -713,7 +734,15 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+ 
+         # down_proj (row parallel)
+         w2_weight = torch.nn.Parameter(
+-            torch.zeros(
++            torch.empty(
++                num_experts,
++                hidden_size,
++                intermediate_size_per_partition // 2,
++                dtype=weight_dtype,
++                device="meta",
++            )
++            if self.uses_meta_device
++            else torch.zeros(
+                 num_experts,
+                 hidden_size,
+                 intermediate_size_per_partition // 2,
+@@ -726,7 +755,15 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+         set_weight_attrs(w2_weight, {"weight_loader": weight_loader})
+ 
+         w2_weight_scale = torch.nn.Parameter(
+-            torch.zeros(
++            torch.empty(
++                num_experts,
++                hidden_size,
++                intermediate_size_per_partition // mxfp4_block,
++                dtype=scale_dtype,
++                device="meta",
++            )
++            if self.uses_meta_device
++            else torch.zeros(
+                 num_experts,
+                 hidden_size,
+                 intermediate_size_per_partition // mxfp4_block,
+@@ -741,7 +778,14 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+ 
+         if self.moe.has_bias:
+             w13_bias = torch.nn.Parameter(
+-                torch.zeros(
++                torch.empty(
++                    num_experts,
++                    self.moe.w13_num_shards * intermediate_size_per_partition,
++                    dtype=torch.bfloat16,
++                    device="meta",
++                )
++                if self.uses_meta_device
++                else torch.zeros(
+                     num_experts,
+                     self.moe.w13_num_shards * intermediate_size_per_partition,
+                     dtype=torch.bfloat16,
+@@ -753,7 +797,14 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+             set_weight_attrs(w13_bias, {"weight_loader": weight_loader})
+ 
+             w2_bias = torch.nn.Parameter(
+-                torch.zeros(
++                torch.empty(
++                    num_experts,
++                    hidden_size,
++                    dtype=torch.bfloat16,
++                    device="meta",
++                )
++                if self.uses_meta_device
++                else torch.zeros(
+                     num_experts,
+                     hidden_size,
+                     dtype=torch.bfloat16,
+@@ -764,6 +815,13 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+             set_weight_attrs(w2_bias, extra_weight_attrs)
+             set_weight_attrs(w2_bias, {"weight_loader": weight_loader})
+ 
++        if self.uses_meta_device:
++            from vllm.model_executor.model_loader.reload.layerwise import (
++                initialize_online_processing,
++            )
++
++            initialize_online_processing(layer)
++
+     def _setup_kernel(
+         self,
+         layer: RoutedExperts,
+@@ -886,6 +944,8 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+     def process_weights_after_loading(self, layer: RoutedExperts) -> None:
+         if self.mxfp4_backend == Mxfp4MoeBackend.NONE:
+             return
++        if getattr(layer, "_already_called_process_weights_after_loading", False):
++            return
+ 
+         if is_weights_pre_processed():
+             if self.mxfp4_backend != Mxfp4MoeBackend.FLASHINFER_TRTLLM_MXFP4_MXFP8:
+@@ -904,6 +964,9 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
+         w2_bias = getattr(layer, "w2_bias", None)
+ 
+         self._setup_kernel(layer, w13, w2, w13_scale, w2_scale, w13_bias, w2_bias)
++        layer._already_called_process_weights_after_loading = True
++        if self.uses_meta_device:
++            torch.accelerator.empty_cache()
+ 
+     def get_fused_moe_quant_config(
+         self,
+diff --git a/vllm/model_executor/model_loader/reload/layerwise.py b/vllm/model_executor/model_loader/reload/layerwise.py
+index 2f55589..16c3c81 100644
+--- a/vllm/model_executor/model_loader/reload/layerwise.py
++++ b/vllm/model_executor/model_loader/reload/layerwise.py
+@@ -407,6 +407,7 @@ def _layerwise_process(layer: torch.nn.Module, info: LayerReloadingInfo):
+         param = getattr(layer, name)
+         args.arguments["param"] = param
+         param.weight_loader(*args.args, **args.kwargs)
++    info.loaded_weights.clear()
+ 
+     _process_loaded_layer(layer, info)
+     logger.debug("%s: Processed", layer.__class__.__name__)
+diff --git a/vllm/model_executor/layers/quantization/utils/humming/moe.py b/vllm/model_executor/layers/quantization/utils/humming/moe.py
+index 0160711..799bf38 100644
+--- a/vllm/model_executor/layers/quantization/utils/humming/moe.py
++++ b/vllm/model_executor/layers/quantization/utils/humming/moe.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Configure, prepare weights for, and assemble Humming MoE kernels."""
+ 
++import os
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -411,7 +412,7 @@ def _prepare_and_transform_sublayer(
+         tensors=source_tensors,
+         shape_n=shape_n,
+         shape_k=shape_k,
+-        pad_n_to_multiple=256,
++        pad_n_to_multiple=int(os.environ.get("VLLM_ML5_HUMMING_PAD_N", "256")),
+         pad_k_to_multiple=128,
+         input_schema=input_schema,
+         weight_schema=weight_schema,
+@@ -480,19 +481,47 @@ def _process_single_sublayer(
+     assert isinstance(current_weight_schema, HummingWeightSchema)
+     if force_weight_schema is not None and current_weight_schema != force_weight_schema:
+         source_tensors = _extract_sublayer_tensors(layer, sublayer_name)
+-
+-        tensors = current_weight_schema.requant_tensors(
+-            tensors=source_tensors,
+-            target_weight_schema=force_weight_schema,
+-            param_dtype=param_dtype,
+-        )
+-        name = current_input_schema.static_tensor_scale_name
+-        if name is not None:
+-            tensors[name] = source_tensors[name]
++        static_name = current_input_schema.static_tensor_scale_name
++        expert_items = {
++            k: v
++            for k, v in source_tensors.items()
++            if k != static_name and isinstance(v, torch.Tensor)
++        }
++        chunk_size = int(os.environ.get("VLLM_ML5_REQUANT_CHUNK", "32"))
++        if (
++            chunk_size > 0
++            and num_experts > chunk_size
++            and expert_items
++            and all(v.ndim >= 1 and v.shape[0] == num_experts for v in expert_items.values())
++        ):
++            chunk_lists: dict[str, list[torch.Tensor]] = {}
++            for start in range(0, num_experts, chunk_size):
++                end = min(start + chunk_size, num_experts)
++                chunk_src = {k: v[start:end].contiguous() for k, v in expert_items.items()}
++                chunk_out = current_weight_schema.requant_tensors(
++                    tensors=chunk_src,
++                    target_weight_schema=force_weight_schema,
++                    param_dtype=param_dtype,
++                )
++                for k, v in chunk_out.items():
++                    chunk_lists.setdefault(k, []).append(v)
++                del chunk_src, chunk_out
++            tensors = {k: torch.cat(vs, dim=0) for k, vs in chunk_lists.items()}
++            del chunk_lists
++            torch.accelerator.empty_cache()
++        else:
++            tensors = current_weight_schema.requant_tensors(
++                tensors=source_tensors,
++                target_weight_schema=force_weight_schema,
++                param_dtype=param_dtype,
++            )
++        if static_name is not None and static_name in source_tensors:
++            tensors[static_name] = source_tensors[static_name]
+ 
+         current_weight_schema = force_weight_schema
+         _replace_layer_parameters(layer, sublayer_name, tensors, preserve_bias=True)
+-        del tensors
++        del expert_items, tensors, source_tensors
++        torch.accelerator.empty_cache()
+ 
+     # Step 3: Prepare layer metadata and transform weights
+     current_input_schema = humming_schema.check_and_fallback_input_schema(
+diff --git a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+index 54e8d76..afbb560 100644
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+@@ -202,7 +202,11 @@ class HummingExpertsBase(mk.FusedMoEExpertsModular):
+         import os as _os
+         force_ws = None
+         moe_3bit = _os.environ.get("VLLM_ML5_MOE_3BIT", "").strip().lower()
+-        if moe_3bit:
++        mtp_moe_bits = _os.environ.get("VLLM_ML5_MTP_MOE_BITS", "").strip().lower()
++        layer_name = getattr(layer, "layer_name", "") or ""
++        is_mtp_moe = bool(layer_name) and not layer_name.startswith("language_model.")
++        sel_spec = mtp_moe_bits if (mtp_moe_bits and is_mtp_moe) else moe_3bit
++        if sel_spec:
+             import humming
+             from humming.schema import HummingWeightSchema
+ 
+@@ -212,10 +216,14 @@ class HummingExpertsBase(mk.FusedMoEExpertsModular):
+                 "uint3_g128_h64": (humming.dtypes.uint3, 128, True, 64),
+                 "uint3_g32_h64": (humming.dtypes.uint3, 32, True, 64),
+                 "int3_g64_h64": (humming.dtypes.int3, 64, False, 64),
++                "int3_g128_h64": (humming.dtypes.int3, 128, False, 64),
++                "uint2_g64_h64": (humming.dtypes.uint2, 64, True, 64),
++                "uint2_g64": (humming.dtypes.uint2, 64, True, 0),
++                "uint2_g32_h64": (humming.dtypes.uint2, 32, True, 64),
+             }
+-            if moe_3bit not in _3bit_specs:
+-                raise ValueError(f"Unsupported VLLM_ML5_MOE_3BIT={moe_3bit!r}; choose from {sorted(_3bit_specs)}")
+-            b_dt, gs, has_zp, hbs = _3bit_specs[moe_3bit]
++            if sel_spec not in _3bit_specs:
++                raise ValueError(f"Unsupported Humming MoE schema {sel_spec!r}; choose from {sorted(_3bit_specs)}")
++            b_dt, gs, has_zp, hbs = _3bit_specs[sel_spec]
+             force_ws = HummingWeightSchema(
+                 b_dtype=b_dt,
+                 bs_dtype=humming.dtypes.bfloat16,
+@@ -225,10 +233,17 @@ class HummingExpertsBase(mk.FusedMoEExpertsModular):
+                 is_fp_zero_point=False,
+                 hadamard_block_size=hbs,
+             )
+-            logger.info_once(
+-                "Requantizing MXFP4 MoE experts online to Humming 3-bit schema: %s",
+-                moe_3bit,
+-            )
++            if mtp_moe_bits and is_mtp_moe:
++                logger.info(
++                    "Requantizing MTP MoE layer %s online to Humming schema: %s",
++                    layer_name,
++                    sel_spec,
++                )
++            else:
++                logger.info_once(
++                    "Requantizing MXFP4 MoE experts online to Humming 3-bit schema: %s",
++                    sel_spec,
++                )
+         convert_to_humming_moe_kernel_format(
+             layer,
+             quant_config={"quant_method": "mxfp4"},
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mtp.py b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+index 5573c82..526793c 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mtp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mtp.py
+@@ -428,6 +428,9 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
+             logits *= lp.scale
+         return logits
+ 
++    def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:
++        return self._local_draft_logits(hidden_states)
++
+     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
+         if getattr(self.lm_head, "_mtp_draft_lmhead", None) is not None:
+             logits = self._local_draft_logits(hidden_states)
+diff --git a/vllm/v1/worker/gpu/spec_decode/speculator.py b/vllm/v1/worker/gpu/spec_decode/speculator.py
+index 7c2272d..fe1142b 100644
+--- a/vllm/v1/worker/gpu/spec_decode/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/speculator.py
+@@ -626,6 +626,68 @@ class DraftModelSpeculator(BaseSpeculator):
+         if draft_logits is None and self.use_local_argmax_reduction:
+             return self.get_draft_top_tokens(hidden_states, spec_step_idx)
+ 
++        import os as _os
++
++        if (
++            _os.environ.get("VLLM_ML5_BATCH_SHARDED_DRAFT", "0") == "1"
++            and draft_logits is not None
++            and draft_logits.row_mapping is not None
++            and self.draft_watermarker is None
++            and self.acceptance_estimator is None
++            and hasattr(self.model, "compute_logits_local")
++        ):
++            from vllm.distributed.communication_op import (
++                tensor_model_parallel_all_gather,
++            )
++            from vllm.distributed.parallel_state import get_tp_group
++            from vllm.v1.worker.gpu.sample.batch_shard import (
++                all_to_all_vocab_shards,
++            )
++
++            tp_group = get_tp_group()
++            tp_size = tp_group.world_size
++            tp_rank = tp_group.rank_in_group
++            num_reqs = hidden_states.shape[0]
++            if tp_size > 1 and num_reqs > 0:
++                slices = [hidden_states[r::tp_size] for r in range(tp_size)]
++                send_splits = [s.shape[0] for s in slices]
++                num_local_rows = send_splits[tp_rank]
++                sorted_hs = torch.cat(slices, dim=0)
++                local_logits = self.model.compute_logits_local(sorted_hs)
++                full_local = all_to_all_vocab_shards(
++                    local_logits, send_splits, num_local_rows
++                )
++                full_local = full_local[..., : self.vocab_size].contiguous()
++                if hasattr(self.model, "_apply_logits_transform"):
++                    full_local = self.model._apply_logits_transform(full_local)
++                max_per_rank = (num_reqs + tp_size - 1) // tp_size
++                padded_sampled = torch.zeros(
++                    max_per_rank, dtype=torch.int64, device=hidden_states.device
++                )
++                if num_local_rows > 0:
++                    local_idx = idx_mapping[tp_rank::tp_size]
++                    local_src = sample_src_positions[tp_rank::tp_size]
++                    padded_sampled[:num_local_rows] = gumbel_sample(
++                        full_local,
++                        local_idx,
++                        temperature,
++                        seeds,
++                        local_src,
++                        apply_temperature=True,
++                        is_drafting=True,
++                        logits_cache=draft_logits.values,
++                        logits_cache_col=draft_step,
++                        use_fp64=self.use_fp64_gumbel,
++                        logits_cache_row_mapping=draft_logits.row_mapping,
++                    )
++                gathered = tensor_model_parallel_all_gather(padded_sampled, dim=0)
++                return (
++                    gathered.view(tp_size, max_per_rank)
++                    .transpose(0, 1)
++                    .reshape(-1)[:num_reqs]
++                    .contiguous()
++                )
++
+         logits = self.compute_draft_logits(hidden_states, spec_step_idx)
+         if draft_logits is not None and self.draft_watermarker is not None:
+             sampled = self.draft_watermarker.sample(

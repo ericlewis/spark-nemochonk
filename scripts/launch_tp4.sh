@@ -11,7 +11,7 @@ fi
 # shellcheck source=nodes.conf.example
 source "$NODES_CONF"
 
-IMAGE="${IMAGE:-nemochonk-vllm:fast-v11}"
+IMAGE="${IMAGE:-nemochonk-vllm:fast-v12}"
 MODEL_DIR="${MODEL_DIR:-/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc}"
 HF_CACHE_DIR="${HF_CACHE_DIR:-${HOME}/.cache/huggingface}"
 CACHE_DIR="${CACHE_DIR:-${HOME}/.cache/spark-nemochonk}"
@@ -57,6 +57,9 @@ BATCH_SHARDED=0
 SM121_PDL=1
 LENIENT_GATED=0
 MOE_3BIT=""
+HUMMING_PAD_N=256
+MTP_MOE_BITS=""
+BATCH_SHARDED_DRAFT=0
 OVERLAP_SHARED=0
 FP8_INDEXER=0
 FP8_GATE=0
@@ -106,6 +109,9 @@ while [[ $# -gt 0 ]]; do
     --no-pdl) SM121_PDL=0; shift ;;
     --lenient-gated) LENIENT_GATED=1; shift ;;
     --moe-3bit) MOE_3BIT="$2"; shift 2 ;;
+    --humming-pad-n) HUMMING_PAD_N="$2"; shift 2 ;;
+    --mtp-moe-bits) MTP_MOE_BITS="$2"; shift 2 ;;
+    --batch-sharded-draft) BATCH_SHARDED_DRAFT=1; shift ;;
     --overlap-shared) OVERLAP_SHARED=1; shift ;;
     --fp8-indexer) FP8_INDEXER=1; shift ;;
     --fp8-gate) FP8_GATE=1; shift ;;
@@ -159,7 +165,7 @@ fi
 if [[ "$FP8_W8A16" -eq 1 && -z "$LINEAR_BACKEND" ]]; then
   LINEAR_BACKEND="marlin"
 fi
-CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}_bp${B12X_PREFILL_M}_os${OVERLAP_SHARED}_fi${FP8_INDEXER}_fg${FP8_GATE}_mdb${MTP_DRAFT_BITS}_mp8${MXFP8_PREFILL_M}_bs${BATCH_SHARDED}_pdl${SM121_PDL}_lg${LENIENT_GATED}_m3${MOE_3BIT:-0}"
+CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}_bp${B12X_PREFILL_M}_os${OVERLAP_SHARED}_fi${FP8_INDEXER}_fg${FP8_GATE}_mdb${MTP_DRAFT_BITS}_mp8${MXFP8_PREFILL_M}_bs${BATCH_SHARDED}_pdl${SM121_PDL}_lg${LENIENT_GATED}_m3${MOE_3BIT:-0}_pn${HUMMING_PAD_N}_mm${MTP_MOE_BITS:-0}_bsd${BATCH_SHARDED_DRAFT}"
 
 echo "Stopping any prior nemochonk-vllm containers (cache tag: ${CACHE_TAG})..."
 for entry in "${NODES[@]}"; do
@@ -192,6 +198,9 @@ for entry in "${NODES[@]}"; do
     -e "VLLM_ML5_SM121_PDL=${SM121_PDL}"
     -e "VLLM_SPEC_LENIENT_GATED=${LENIENT_GATED}"
     -e "VLLM_ML5_MOE_3BIT=${MOE_3BIT}"
+    -e "VLLM_ML5_HUMMING_PAD_N=${HUMMING_PAD_N}"
+    -e "VLLM_ML5_MTP_MOE_BITS=${MTP_MOE_BITS}"
+    -e "VLLM_ML5_BATCH_SHARDED_DRAFT=${BATCH_SHARDED_DRAFT}"
     -e "VLLM_ML5_OVERLAP_SHARED_EXPERTS=${OVERLAP_SHARED}"
     -e "VLLM_ML5_FP8_INDEXER=${FP8_INDEXER}"
     -e "VLLM_ML5_FP8_GATE=${FP8_GATE}"

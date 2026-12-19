@@ -1,0 +1,88 @@
+=== DOCKER LOGS SUMMARY ===
+(Worker_TP0 pid=113) INFO 12-19 00:23:44 [routed_moe_overlap.py:430] Routed MoE side stream not used: the routed experts are HummingIndexedExperts, not FlashInfer's CuTe-DSL experts.
+(Worker_TP0 pid=113) INFO 12-19 00:23:55 [fused_humming_moe.py:243] Requantizing MXFP4 MoE experts online to Humming 3-bit schema: uint3_g64_h64
+(Worker_TP0 pid=113) INFO 12-19 00:27:41 [utils.py:486]   moe       |    36 | HummingIndexedExperts [w=uint3, a=none]  | language_model.model.layers.[3-49 (36)].mlp.experts.routed_experts
+(Worker_TP0 pid=113) INFO 12-19 00:28:07 [fused_humming_moe.py:237] Requantizing MTP MoE layer model.layers.52.mlp.experts online to Humming schema: uint2_g64_h64
+(Worker_TP0 pid=113) INFO 12-19 00:28:14 [utils.py:486]   moe       |     1 | HummingIndexedExperts [w=uint2, a=none]  | model.layers.[52].mlp.experts.routed_experts
+(Worker_TP0 pid=113) INFO 12-19 00:28:14 [model_runner.py:473] Model loading took 26.17 GiB memory and 269.675766 seconds
+(Worker_TP0 pid=113) INFO 12-19 00:28:14 [model_runner.py:522] Batch-sharded sampling enabled.
+(Worker_TP0 pid=113) INFO 12-19 00:28:50 [gpu_worker.py:901] Available KV cache memory: 42.52 GiB
+(Worker_TP0 pid=113) INFO 12-19 00:29:54 [gpu_worker.py:1272] Free memory on device (99.33/123.18 GiB) on startup. Desired GPU memory utilization is (0.65, 80.07 GiB). Actual usage is 36.09 GiB for consumed memory (weights + non-torch), 1.46 GiB for peak activation, and 3.43 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=41817571943` (38.95 GiB) to fit into requested memory, or `--kv-cache-memory=62500770816` (58.21 GiB) to fully utilize gpu memory. Current kv cache memory in use is 42.52 GiB.
+(EngineCore pid=97) INFO 12-19 00:29:54 [kv_cache_utils.py:1200] GPU KV cache size: 4,712,732 tokens, Maximum concurrency for 1,048,576 tokens per request: 4.49x
+(APIServer pid=1) INFO 12-19 00:31:26 [loggers.py:347] Engine 000: Avg prompt throughput: 3.8 tokens/s, Avg generation throughput: 32.4 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 0 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:31:26 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 3.17, Accepted throughput: 22.10 tokens/s, Drafted throughput: 30.60 tokens/s, Accepted: 221 tokens, Drafted: 306 tokens, Verified: 306 tokens, Per-position acceptance rate: 0.892, 0.745, 0.529, Avg Draft acceptance rate: 72.2%
+(APIServer pid=1) INFO 12-19 00:31:36 [loggers.py:347] Engine 000: Avg prompt throughput: 7.8 tokens/s, Avg generation throughput: 112.3 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 1 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:31:36 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.78, Accepted throughput: 71.89 tokens/s, Drafted throughput: 120.89 tokens/s, Accepted: 719 tokens, Drafted: 1209 tokens, Verified: 1209 tokens, Per-position acceptance rate: 0.782, 0.576, 0.427, Avg Draft acceptance rate: 59.5%
+(APIServer pid=1) INFO 12-19 00:31:48 [loggers.py:347] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 79.8 tokens/s, Running: 0 reqs, Waiting: 0 reqs, Finished: 1 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:31:48 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.66, Accepted throughput: 49.82 tokens/s, Drafted throughput: 90.18 tokens/s, Accepted: 580 tokens, Drafted: 1050 tokens, Verified: 1050 tokens, Per-position acceptance rate: 0.740, 0.526, 0.391, Avg Draft acceptance rate: 55.2%
+(APIServer pid=1) INFO 12-19 00:31:58 [loggers.py:347] Engine 000: Avg prompt throughput: 179.6 tokens/s, Avg generation throughput: 195.0 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 9 reqs, GPU KV cache usage: 0.8%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:31:58 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.86, Accepted throughput: 126.10 tokens/s, Drafted throughput: 203.39 tokens/s, Accepted: 1261 tokens, Drafted: 2034 tokens, Verified: 2034 tokens, Per-position acceptance rate: 0.838, 0.606, 0.416, Avg Draft acceptance rate: 62.0%
+(APIServer pid=1) INFO 12-19 00:32:08 [loggers.py:347] Engine 000: Avg prompt throughput: 177.9 tokens/s, Avg generation throughput: 301.9 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 20 reqs, GPU KV cache usage: 0.7%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:32:08 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.97, Accepted throughput: 199.89 tokens/s, Drafted throughput: 303.88 tokens/s, Accepted: 1999 tokens, Drafted: 3039 tokens, Verified: 3039 tokens, Per-position acceptance rate: 0.840, 0.665, 0.468, Avg Draft acceptance rate: 65.8%
+(APIServer pid=1) INFO 12-19 00:32:18 [loggers.py:347] Engine 000: Avg prompt throughput: 162.3 tokens/s, Avg generation throughput: 308.5 tokens/s, Running: 3 reqs, Waiting: 0 reqs, Finished: 19 reqs, GPU KV cache usage: 0.4%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:32:18 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.92, Accepted throughput: 202.71 tokens/s, Drafted throughput: 315.91 tokens/s, Accepted: 2027 tokens, Drafted: 3159 tokens, Verified: 3159 tokens, Per-position acceptance rate: 0.834, 0.639, 0.452, Avg Draft acceptance rate: 64.2%
+(APIServer pid=1) INFO 12-19 00:32:28 [loggers.py:347] Engine 000: Avg prompt throughput: 99.9 tokens/s, Avg generation throughput: 94.2 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 16 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:32:28 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.87, Accepted throughput: 61.60 tokens/s, Drafted throughput: 98.70 tokens/s, Accepted: 616 tokens, Drafted: 987 tokens, Verified: 987 tokens, Per-position acceptance rate: 0.833, 0.617, 0.422, Avg Draft acceptance rate: 62.4%
+(APIServer pid=1) INFO 12-19 00:32:38 [loggers.py:347] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 91.5 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 0 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:32:38 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.77, Accepted throughput: 58.50 tokens/s, Drafted throughput: 99.00 tokens/s, Accepted: 585 tokens, Drafted: 990 tokens, Verified: 990 tokens, Per-position acceptance rate: 0.752, 0.582, 0.439, Avg Draft acceptance rate: 59.1%
+(APIServer pid=1) INFO 12-19 00:32:48 [loggers.py:347] Engine 000: Avg prompt throughput: 13.2 tokens/s, Avg generation throughput: 78.3 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 3 reqs, GPU KV cache usage: 0.2%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:32:48 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.79, Accepted throughput: 50.20 tokens/s, Drafted throughput: 84.00 tokens/s, Accepted: 502 tokens, Drafted: 840 tokens, Verified: 840 tokens, Per-position acceptance rate: 0.779, 0.575, 0.439, Avg Draft acceptance rate: 59.8%
+(APIServer pid=1) INFO 12-19 00:32:58 [loggers.py:347] Engine 000: Avg prompt throughput: 553.6 tokens/s, Avg generation throughput: 72.2 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 3 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:32:58 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.11, Accepted throughput: 37.90 tokens/s, Drafted throughput: 102.00 tokens/s, Accepted: 379 tokens, Drafted: 1020 tokens, Verified: 1020 tokens, Per-position acceptance rate: 0.629, 0.350, 0.135, Avg Draft acceptance rate: 37.2%
+(APIServer pid=1) INFO 12-19 00:33:08 [loggers.py:347] Engine 000: Avg prompt throughput: 13.0 tokens/s, Avg generation throughput: 81.0 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 2 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:33:08 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 1.99, Accepted throughput: 40.10 tokens/s, Drafted throughput: 122.09 tokens/s, Accepted: 401 tokens, Drafted: 1221 tokens, Verified: 1221 tokens, Per-position acceptance rate: 0.568, 0.302, 0.115, Avg Draft acceptance rate: 32.8%
+(APIServer pid=1) INFO 12-19 00:33:18 [loggers.py:347] Engine 000: Avg prompt throughput: 13.0 tokens/s, Avg generation throughput: 65.6 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 2 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:33:18 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.07, Accepted throughput: 33.80 tokens/s, Drafted throughput: 95.10 tokens/s, Accepted: 338 tokens, Drafted: 951 tokens, Verified: 951 tokens, Per-position acceptance rate: 0.603, 0.341, 0.123, Avg Draft acceptance rate: 35.5%
+(APIServer pid=1) INFO 12-19 00:33:28 [loggers.py:347] Engine 000: Avg prompt throughput: 25.3 tokens/s, Avg generation throughput: 140.3 tokens/s, Running: 4 reqs, Waiting: 0 reqs, Finished: 1 reqs, GPU KV cache usage: 0.5%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:33:28 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.15, Accepted throughput: 74.80 tokens/s, Drafted throughput: 195.59 tokens/s, Accepted: 748 tokens, Drafted: 1956 tokens, Verified: 1956 tokens, Per-position acceptance rate: 0.661, 0.327, 0.160, Avg Draft acceptance rate: 38.2%
+(APIServer pid=1) INFO 12-19 00:33:38 [loggers.py:347] Engine 000: Avg prompt throughput: 25.3 tokens/s, Avg generation throughput: 178.3 tokens/s, Running: 4 reqs, Waiting: 0 reqs, Finished: 4 reqs, GPU KV cache usage: 0.5%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:33:38 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.10, Accepted throughput: 93.40 tokens/s, Drafted throughput: 254.09 tokens/s, Accepted: 934 tokens, Drafted: 2541 tokens, Verified: 2541 tokens, Per-position acceptance rate: 0.623, 0.325, 0.155, Avg Draft acceptance rate: 36.8%
+(APIServer pid=1) INFO 12-19 00:33:48 [loggers.py:347] Engine 000: Avg prompt throughput: 19.7 tokens/s, Avg generation throughput: 99.7 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 7 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:33:48 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.25, Accepted throughput: 55.50 tokens/s, Drafted throughput: 133.19 tokens/s, Accepted: 555 tokens, Drafted: 1332 tokens, Verified: 1332 tokens, Per-position acceptance rate: 0.671, 0.381, 0.198, Avg Draft acceptance rate: 41.7%
+(APIServer pid=1) INFO 12-19 00:33:58 [loggers.py:347] Engine 000: Avg prompt throughput: 15.3 tokens/s, Avg generation throughput: 64.1 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 3 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:33:58 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.18, Accepted throughput: 34.60 tokens/s, Drafted throughput: 88.19 tokens/s, Accepted: 346 tokens, Drafted: 882 tokens, Verified: 882 tokens, Per-position acceptance rate: 0.643, 0.361, 0.173, Avg Draft acceptance rate: 39.2%
+(APIServer pid=1) INFO 12-19 00:34:08 [loggers.py:347] Engine 000: Avg prompt throughput: 17.4 tokens/s, Avg generation throughput: 93.6 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 3 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:34:08 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.37, Accepted throughput: 54.40 tokens/s, Drafted throughput: 119.10 tokens/s, Accepted: 544 tokens, Drafted: 1191 tokens, Verified: 1191 tokens, Per-position acceptance rate: 0.673, 0.426, 0.272, Avg Draft acceptance rate: 45.7%
+(APIServer pid=1) INFO 12-19 00:34:18 [loggers.py:347] Engine 000: Avg prompt throughput: 734.2 tokens/s, Avg generation throughput: 34.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, Finished: 2 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:34:18 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.56, Accepted throughput: 20.80 tokens/s, Drafted throughput: 39.90 tokens/s, Accepted: 208 tokens, Drafted: 399 tokens, Verified: 399 tokens, Per-position acceptance rate: 0.722, 0.511, 0.331, Avg Draft acceptance rate: 52.1%
+(APIServer pid=1) INFO 12-19 00:34:28 [loggers.py:347] Engine 000: Avg prompt throughput: 1468.4 tokens/s, Avg generation throughput: 36.0 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 1 reqs, GPU KV cache usage: 0.3%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:34:28 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.80, Accepted throughput: 23.20 tokens/s, Drafted throughput: 38.70 tokens/s, Accepted: 232 tokens, Drafted: 387 tokens, Verified: 387 tokens, Per-position acceptance rate: 0.775, 0.620, 0.403, Avg Draft acceptance rate: 59.9%
+(APIServer pid=1) INFO 12-19 00:34:38 [loggers.py:347] Engine 000: Avg prompt throughput: 39.2 tokens/s, Avg generation throughput: 152.1 tokens/s, Running: 4 reqs, Waiting: 0 reqs, Finished: 5 reqs, GPU KV cache usage: 0.4%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:34:38 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.45, Accepted throughput: 89.70 tokens/s, Drafted throughput: 186.00 tokens/s, Accepted: 897 tokens, Drafted: 1860 tokens, Verified: 1860 tokens, Per-position acceptance rate: 0.729, 0.448, 0.269, Avg Draft acceptance rate: 48.2%
+(APIServer pid=1) INFO 12-19 00:34:48 [loggers.py:347] Engine 000: Avg prompt throughput: 19.6 tokens/s, Avg generation throughput: 170.3 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 8 reqs, GPU KV cache usage: 0.7%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:34:48 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.20, Accepted throughput: 93.30 tokens/s, Drafted throughput: 233.09 tokens/s, Accepted: 933 tokens, Drafted: 2331 tokens, Verified: 2331 tokens, Per-position acceptance rate: 0.637, 0.366, 0.198, Avg Draft acceptance rate: 40.0%
+(APIServer pid=1) INFO 12-19 00:34:58 [loggers.py:347] Engine 000: Avg prompt throughput: 78.4 tokens/s, Avg generation throughput: 328.8 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 8 reqs, GPU KV cache usage: 0.7%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-19 00:34:58 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.37, Accepted throughput: 189.09 tokens/s, Drafted throughput: 415.18 tokens/s, Accepted: 1891 tokens, Drafted: 4152 tokens, Verified: 4152 tokens, Per-position acceptance rate: 0.703, 0.412, 0.251, Avg Draft acceptance rate: 45.5%
+=== FREE -H ===
+--- rank0 ---
+               total        used        free      shared  buff/cache   available
+Mem:           123Gi       101Gi        10Gi        14Gi        27Gi        21Gi
+Swap:             0B          0B          0B
+--- rank1 ---
+               total        used        free      shared  buff/cache   available
+Mem:           123Gi       101Gi       6.7Gi        14Gi        30Gi        21Gi
+Swap:             0B          0B          0B
+--- rank2 ---
+               total        used        free      shared  buff/cache   available
+Mem:           119Gi        99Gi       3.6Gi        14Gi        32Gi        20Gi
+Swap:             0B          0B          0B
+--- rank3 ---
+               total        used        free      shared  buff/cache   available
+Mem:           123Gi        98Gi       5.0Gi        14Gi        34Gi        24Gi
+Swap:             0B          0B          0B
+--- rank4 ---
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       105Gi       2.4Gi        15Gi        30Gi        15Gi
+Swap:             0B          0B          0B
+--- rank5 ---
+               total        used        free      shared  buff/cache   available
+Mem:           123Gi       104Gi       6.5Gi        14Gi        27Gi        18Gi
+Swap:             0B          0B          0B
+--- rank6 ---
+               total        used        free      shared  buff/cache   available
+Mem:           123Gi        98Gi       4.3Gi        14Gi        35Gi        24Gi
+Swap:             0B          0B          0B
+--- rank7 ---
+               total        used        free      shared  buff/cache   available
+Mem:           123Gi        98Gi       4.9Gi        14Gi        35Gi        24Gi
+Swap:             0B          0B          0B

@@ -1,14 +1,21 @@
 # spark-nemochonk
 
-Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mistralai/NemoChonk-Flash-422B-A24B-Preview` across **4× or 8× 200GbE RoCEv2** nodes (`TP4` / switched-fabric `TP8`).
+Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mistralai/NemoChonk-Flash-422B-A24B-Preview` across **2×, 4×, or 8× 200GbE RoCEv2** nodes (`TP2` / `TP4` / switched-fabric `TP8`).
+
+> **Upstream PR:** [`vllm-project/vllm#75713`](https://github.com/vllm-project/vllm/pull/75713) — `[Model] MistralLarge5: implement compute_logits_local for batch-sharded sampling`.
 
 ## Quick Start
 
-1. **Build the Docker image** (`nemochonk-vllm:fast-v11`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v10` via `Dockerfile.delta-v11`):
+1. **Build the Docker image** (`nemochonk-vllm:fast-v12`) on all participating nodes (starting from Mistral's `nemochonk-vllm:preview` base image, or incrementally from `fast-v11` via `Dockerfile.delta-v12`):
    ```bash
-   docker build -t nemochonk-vllm:fast-v11 .
+   docker build -t nemochonk-vllm:fast-v12 .
    ```
 2. **Configure your cluster** on rank 0 (the head node):
+   - For **2 Sparks (`TP2` — online 3-bit `uint3_g64_h64`, zero offline calibration!)**:
+     ```bash
+     cp scripts/nodes.conf.tp2.example scripts/nodes.conf.tp2
+     chmod +x scripts/launch_tp2.sh scripts/stop_tp2.sh
+     ```
    - For **4 Sparks (`TP4`)**:
      ```bash
      cp scripts/nodes.conf.example scripts/nodes.conf
@@ -20,7 +27,19 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
      chmod +x scripts/launch_tp8.sh scripts/stop_tp8.sh
      ```
 3. **Launch (choose preset below):**
-   - **8-Spark 1M-Context Production Winner (`Stage P2` — `fast-v11` online 3-bit Humming MoE `uint3_g64_h64`, full `top_k=10` routing, exact `lenient_delta=0.0`, `MTP=3`, `49/50` GSM8K-50 in `29.70s`, `17/17` 1st-try functional, `3/3` quality, `88.98` `c1 t=0.3` / `79.84` `c1 t=0` / `94.4` prose_low / `99.4` prose_high / `112.5` 4k / `180.60–199.1` `c=4` / `291.0` `c=8`, `30.80 GiB/rank`, `4.14M` KV tokens / `3.95x` at 1M):**
+   - **8-Spark 1M-Context Production Champion (`Stage R2` — `fast-v12` All-In `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, gated lenient `0.8`, `fp8-gate`, `fp8-indexer`, `mdb=3`, `3/4/3` dynamic spec, `49/50` GSM8K-50 in `30.80s`, `17/17` 1st-try functional, `3/3` quality, `99.53` `c1 t=0` / `104.90` `c1 t=0.3` / `116.5` prose_low / `118.9` prose_high / `119.7` code / `134.4` 4k / `226.26–243.9` `c=4` / `364.7` `c=8`, `27.16 GiB/rank`, `4.50M` KV / `4.29x` at 1M):**
+     ```bash
+     ./scripts/launch_tp8.sh --preset smart \
+       --moe-3bit int3_g64_h64 \
+       --moe-topk 6 --moe-min-p 0.15 --moe-min-k 3 \
+       --lenient-delta 0.8 --lenient-gated \
+       --fp8-gate --fp8-indexer
+     ```
+   - **2-Spark 262k-Context (`Stage Q1` — `fast-v12` layerwise chunked `uint3_g64_h64`, `49/50` GSM8K-50 in `56.37s`, `17/17` 1st-try functional, `3/3` quality, `37.99` `c1 t=0` / `79.16–94.1` `c=4` / `137.5` `c=8`, `89.79 GiB/rank`, `495,794` KV tokens / `1.89x` at `262k`):**
+     ```bash
+     ./scripts/launch_tp2.sh --preset lossless   # pass --gmu 0.82 for extra OS headroom
+     ```
+   - **8-Spark Full-Routing `top_k=10` 3-Bit (`Stage P2` — `fast-v11`/`v12`, exact `lenient_delta=0.0`, `MTP=3`, `49/50` GSM8K-50 in `29.70s`, `17/17` 1st-try functional):**
      ```bash
      ./scripts/launch_tp8.sh --preset lossless --moe-3bit uint3_g64_h64
      ```
@@ -69,6 +88,34 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 
 ---
 
+## `fast-v12` (`Stage Q1` 2-Spark TP2 & `Stage R` 8-Spark TP8) — Layerwise Chunked 3-Bit Requant + Tier-1/Tier-2 Stack
+
+`nemochonk-vllm:fast-v12` adds Patch `0020` (`patches/vllm/0020-ml5-layerwise-3bit-moe-load.patch`), enabling **2-Spark TP2** (`NemoChonk-Flash-422B` on just 2× 128 GB DGX Sparks with zero offline calibration!) and saving an extra **`−3.05 GiB/rank`** on TP8 (`27.16 GiB/rank` in `R2`, `25.63 GiB/rank` in `R3b`, **`4.50–4.71M` KV tokens** at 1M ctx):
+
+- **Layerwise meta-device `Mxfp4MoEMethod` + `info.loaded_weights.clear()`:** Converts one MoE layer at a time during shard load instead of pre-allocating all 36 MXFP4 layers (`100.4 GiB/rank` TP2).
+- **Chunked `requant_tensors` (chunk=32 experts, `VLLM_ML5_REQUANT_CHUNK=32`):** Cuts the single-shot 512-expert `~42 GiB` transient FP32/Hadamard peak to `~2.5 GiB` (`16.0s/shard` steady TP2 load!).
+- **Opt-in Tier-2 stackers:** `--humming-pad-n 128` (`VLLM_ML5_HUMMING_PAD_N`), `--mtp-moe-bits uint2_g64_h64` (`VLLM_ML5_MTP_MOE_BITS`, layer 52 only), and `--batch-sharded-draft` (`VLLM_ML5_BATCH_SHARDED_DRAFT`, CUDA-graph-safe `all_to_all_vocab_shards` draft sampling).
+- **Fixed `--preset smart`:** Defaults to `MTP_DRAFT_BITS=3; MTP_DEPTH=4; DYNAMIC_SPEC="[[1, 1, 3], [2, 4, 4], [5, 32, 3]]"`.
+
+| Metric (`fast-v12`, `1M` ctx TP8 / `262k` TP2) | **Stage Q1 (`2×` TP2 `uint3_g64_h64`)** | **Stage R1 (`8×` Balanced `uint3` `3/4/3`)** | **Stage R2 (`8×` All-In `int3` `3/4/3` — LIVE)** | **Stage R3a (`8×` `top_k=10` + Tier 2)** | **Stage R3b (`8×` `R2` + Tier 2)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **GSM8K-50 (`effort=low`)** | **49/50 (56.37s)** | **49/50 (28.21s)** | **49/50 (30.80s)** | **49/50 (28.28s)** | **49/50 (25.86s)** |
+| **Functional checks** | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* |
+| **Quality gate (`quality.py`)** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** | **3/3 PASS** |
+| **`c1 temp=0` decode / e2e (400 tok)** | 37.99 / 36.99 | 92.49 / 89.36 | **99.53 / 96.13** | 84.66 / 81.94 | 88.04 / 85.16 |
+| **`c1 temp=0.3` decode / e2e** | 38.70 / 37.55 | 91.30 / 88.35 | **104.90 / 101.17** | 72.54 / 70.48 | 90.90 / 88.03 |
+| **`c4 temp=0.3` per-user / combined** | 20.81 / 79.16 | 51.41 / 196.28 | **58.91 / 226.26** | 50.98 / 186.80 | 58.84 / 220.74 |
+| **`bench.py` `c1_prose` (`low / high`, `t=1.0`)** | 38.4 / 44.0 | 99.5 / 106.7 | **116.5 / 118.9** | 85.8 / 81.0 | 95.4 / 99.9 |
+| **`bench.py` `c1_code` / `c1_4k` (`t=1.0`)** | 41.6 / 52.5 | 97.2 / 119.2 | **119.7 / 134.4** | 96.8 / 104.9 | **119.8** / 104.0 |
+| **`bench.py` `c4_short` / `c8_short` (`t=1.0`)** | 94.1 / 137.5 | 214.3 / 315.7 | **243.9 / 364.7** | 189.9 / 328.1 | 229.6 / 340.5 |
+| **`c1_4k` (`7.3k` tok) TTFT** | 51367.7 ms *(no MXFP8 prefill)* | 4921.9 ms | **4063.5 ms** | 4502.0 ms | 4342.1 ms |
+| **KV pool / Weights per rank** | 495,794 (`1.89x`) / 89.79 GiB | 4.43M (`4.23x`) / 27.75 GiB | **4.50M (`4.29x`) / 27.16 GiB** | **4.71M (`4.49x`) / 26.17 GiB** | **4.70M (`4.48x`) / 25.63 GiB** |
+| **Free RAM (`MemAvailable` min–max)** | 3.7–4.4 GiB *(use `--gmu 0.82`)* | 15–23 GiB | **15–24 GiB** | 15–24 GiB | 15–22 GiB |
+
+> **Why `Stage R2` is the live champion:** `Stage Q1` beats stock 4-Spark BF16 (`36.8 tok/s`) and `tonyd2wild` 4-Spark `c4` (`71.5 tok/s`) on **just 2 Sparks**. On 8 Sparks, `Stage R2` breaks **100+ tok/s across every single-user benchmark** (`104.9` `t=0.3`, `116.5` `prose_low`, `118.9` `prose_high`, `119.7` `code`, **`134.4` `4k`**, **`243.9` `c4`**, **`364.7` `c8`**) with **`4.50M` KV (`4.29x` at 1M)**, **`49/50` GSM8K-50**, and **`17/17` 1st-try functional**. The `uint2_g64_h64` MTP draft MoE layer in `R3a`/`R3b` hit **`25.86s` GSM8K-50** and **`4.71M` KV** (`25.63 GiB/rank`), but slightly reduced draft acceptance on prose/long-context.
+
+---
+
 ## `fast-v11` (`Stage P`) — Online 3-Bit Humming MoE (`uint3_g64_h64`) & Smart Gated Lenient Rejection
 
 `nemochonk-vllm:fast-v11` builds on `fast-v10` with Patch `0019` (`patches/vllm/0019-ml5-gated-lenient-and-humming-3bit-moe.patch`):
@@ -77,7 +124,7 @@ Reproducible NVIDIA DGX Spark (`aarch64` GB10, SM 12.1) inference stack for `mis
 - **Smart Per-Request Gated Lenient Rejection (`--lenient-gated`, `VLLM_SPEC_LENIENT_GATED=1`):** Passes `constrained_req_mask` (from `grammar_output.structured_output_request_ids`) into `rejection_sampler_utils.py`, forcing exact `eff_delta=0.0` on greedy (`temp==0`), tool-call, and structured JSON requests while enabling `lenient_delta=0.6` only on unconstrained `temp>0` prose.
 - **`--preset smart` (TP8):** Combines `--dynamic-spec "[[1, 1, 5], [2, 4, 4], [5, 32, 3]]"`, `--lenient-gated --lenient-delta 0.6`, and conservative `--moe-topk 8`.
 
-| Metric (8× DGX Spark, `1M` ctx, `GMU=0.65`) | `tonyd2wild` Default (4×, MTP 3) | **Stage O2 (`fast-v10` MXFP4 Lossless)** | **Stage P1 (`fast-v11` Smart MXFP4)** | **Stage P2 (`fast-v11` 3-Bit Lossless — LIVE)** | **Stage P3 (`fast-v11` Smart + 3-Bit)** |
+| Metric (8× DGX Spark, `1M` ctx, `GMU=0.65`) | `tonyd2wild` Default (4×, MTP 3) | **Stage O2 (`fast-v10` MXFP4 Lossless)** | **Stage P1 (`fast-v11` Smart MXFP4)** | **Stage P2 (`fast-v11` 3-Bit Lossless)** | **Stage P3 (`fast-v11` Smart + 3-Bit)** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **GSM8K-50 (`effort=low`)** | 49/50 (44s) | 49/50 (31.76s) | 49/50 (29.69s) | **49/50 (29.70s)** | **49/50 (28.23s)** |
 | **Functional checks** | 17/17 | **17/17** | **17/17** *(1st try)* | **17/17** *(1st try)* | **17/17** *(1st try)* |
@@ -216,6 +263,7 @@ All three TP8 presets (`--preset lossless|fast|turbo`) now default to `MXFP8_PRE
 - `0017-ml5-parser-cache-fast-plain-chat-and-local-argmax.patch`: Cache `_build_drop_info` in `streaming_parser_engine.py` (`MistralParser` init `69.85 → 0.07 ms`, cutting `c=1` TTFT `0.56s → 0.15s`), skip redundant plain-chat Lark grammar when `VLLM_ML5_SKIP_PLAIN_CHAT_GRAMMAR=1` (preserving tools & `response_format`), and fix `ParallelLMHead.shard_indices.org_vocab_start_index` in `mtp.py:449,455` for `--use-local-argmax`.
 - `0018-ml5-hybrid-mxfp8-prefill-batch-shard-and-warmup.patch`: Hybrid NVFP4 decode (`M<128`) + block-32 `B12xMxfp8` prefill (`M>=128`), `compute_logits_local` on `MistralLarge5ForCausalLM` & `MistralLarge5ForConditionalGeneration` for `--enable-batch-sharded-sampling`, and `_ml5_sparse_mqa_warmup` eliminating `_sparse_mqa_bf16_split_kernel` runtime JIT spikes.
 - `0019-ml5-gated-lenient-and-humming-3bit-moe.patch`: Smart per-request gated lenient rejection (`VLLM_SPEC_LENIENT_GATED=1` forces exact `0.0` on greedy/tools/JSON) and online Humming 3-bit routed MoE requantization (`VLLM_ML5_MOE_3BIT`, e.g. `uint3_g64_h64`).
+- `0020-ml5-layerwise-3bit-moe-load.patch`: Layerwise meta-device `Mxfp4MoEMethod` loading + `info.loaded_weights.clear()` + chunked `requant_tensors` (chunk=32, cutting ~42 GiB transient peak to ~2.5 GiB for 2-Spark TP2 and saving `-3.05 GiB/rank` on TP8), plus opt-in `--humming-pad-n`, `--mtp-moe-bits`, and `--batch-sharded-draft`.
 
 ---
 
@@ -252,8 +300,13 @@ All three TP8 presets (`--preset lossless|fast|turbo`) now default to `MXFP8_PRE
 | Stage O3 (`fast-v10` 8× 1M Fast `--preset fast`) | 91.2 (153.1ms) | 98.5 | **105.5** | 108.3 (4552.4ms) | 215.1 (326.6ms) | 281.9 (630.2ms) |
 | Stage O4 (`fast-v10` 8× 1M Turbo `--preset turbo`) | 90.9 (176.3ms) | **108.4** | 82.0 | 110.5 (4251.2ms) | 199.4 (325.4ms) | 277.6 (542.9ms) |
 | Stage P1 (`fast-v11` 8× 1M Smart MXFP4 `--preset smart`) | 82.1 (164.6ms) | 88.6 | 87.1 | 95.1 (4929.9ms) | 206.6 (388.5ms) | 294.8 (610.5ms) |
-| **Stage P2 (`fast-v11` 8× 1M Lossless + `uint3_g64_h64` 3-bit MoE — LIVE)** | **94.4** (158.4ms) | 99.4 | 93.5 | 112.5 (5037.0ms) | 199.1 (446.8ms) | 291.0 (621.1ms) |
+| **Stage P2 (`fast-v11` 8× 1M Lossless + `uint3_g64_h64` 3-bit MoE)** | **94.4** (158.4ms) | 99.4 | 93.5 | 112.5 (5037.0ms) | 199.1 (446.8ms) | 291.0 (621.1ms) |
 | **Stage P3 (`fast-v11` 8× 1M Smart + `uint3_g64_h64` 3-bit MoE)** | 84.1 (156.1ms) | 91.0 | 101.4 | **113.1** (4675.5ms) | **225.1** (358.2ms) | **323.2** (594.2ms) |
+| **Stage Q1 (`fast-v12` 2× TP2 `262k` `uint3_g64_h64`, zero offline cal)** | 38.4 (294.4ms) | 44.0 | 41.6 | 52.5 (51367.7ms) | 94.1 (493.4ms) | 137.5 (782.7ms) |
+| Stage R1 (`fast-v12` 8× 1M Balanced `uint3_g64_h64`, `mdb=3`, `3/4/3`) | 99.5 (149.4ms) | 106.7 | 97.2 | 119.2 (4921.9ms) | 214.3 (325.0ms) | 315.7 (680.3ms) |
+| **Stage R2 (`fast-v12` 8× 1M All-In `int3_g64_h64`, `3/4/3` — LIVE)** | **116.5** (153.2ms) | **118.9** | 119.7 | **134.4** (**4063.5ms**) | **243.9** (353.8ms) | **364.7** (622.1ms) |
+| Stage R3a (`fast-v12` 8× 1M `top_k=10` + Tier 2 `uint2` MTP/`pad_n=128`/`bsd`) | 85.8 (157.5ms) | 81.0 | 96.8 | 104.9 (4502.0ms) | 189.9 (393.9ms) | 328.1 (617.2ms) |
+| Stage R3b (`fast-v12` 8× 1M `R2` + Tier 2 `uint2` MTP/`pad_n=128`/`bsd`) | 95.4 (156.9ms) | 99.9 | **119.8** | 104.0 (4342.1ms) | 229.6 (342.5ms) | 340.5 (608.2ms) |
 
 Cumulative speedup Baseline (4× `preview`) → **Stage N1c** (1M Lossless) / **Stage N2, N3 & M2, M3** (`top_k=6`):
 `3.68x–3.83x` prose-low (`4.65x` TTFT) · `3.41x–3.91x` prose-high · `3.50x–4.20x` code · `3.22x–3.74x` 4k · `2.78x–3.24x` `c=4` · `2.90x–3.07x` `c=8`.

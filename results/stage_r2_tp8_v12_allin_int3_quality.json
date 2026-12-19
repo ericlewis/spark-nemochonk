@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 2.478,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 374,
+      "completion_tokens": 336,
+      "completion_tokens_details": {
+        "reasoning_tokens": 212
+      }
+    },
+    "reasoning_len": 524,
+    "content": "Use modular reduction to keep the numbers small:\n\n1. \\(17^2 = 289\\), and \\(289 - 2(97) = 95\\), so\n   \\[\n   17^2 \\equiv 95 \\equiv -2 \\pmod{97}.\n   \\]\n2. Squaring gives\n   \\[\n   17^4 \\equiv (-2)^2 = 4 \\pmod{97}.\n   \\]\n3. Multiply by \\(17\\):\n   \\[\n   17^5 \\equiv 4 \\cdot 17 = 68 \\pmod{97}.\n   \\]\n\n**68**",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 9.216,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 1219,
+      "completion_tokens": 1141,
+      "completion_tokens_details": {
+        "reasoning_tokens": 977
+      }
+    },
+    "reasoning_len": 4348,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "class LRUCache:\n    def __init__(self, capacity: int):\n        from collections import OrderedDict\n\n        self.capacity = capacity\n        self.cache = OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key not in self.cache:\n            return -1\n        self.cache.move_to_end(key)\n        return self.cache[key]\n\n    def put(self, key: int, value: int) -> None:\n        if self.capacity <= 0:\n            return\n\n        if key in self.cache:\n            self.cache[key] = value\n            self.cache.move_to_end(key)\n            return\n\n        if len(self.cache) >= self.capacity:\n            self.cache.popitem(last=False)\n\n        self.cache[key] = value\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 4.572,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 179,
+      "completion_tokens": 76,
+      "completion_tokens_details": {
+        "reasoning_tokens": 54
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "3bVuCOJvC",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}

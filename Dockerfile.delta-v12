@@ -1,0 +1,5 @@
+FROM nemochonk-vllm:fast-v11
+COPY patches/vllm/0020-ml5-layerwise-3bit-moe-load.patch /tmp/patches/vllm/
+RUN cd /workspace/vllm && \
+    git apply /tmp/patches/vllm/0020-ml5-layerwise-3bit-moe-load.patch && \
+    rm -rf /tmp/patches

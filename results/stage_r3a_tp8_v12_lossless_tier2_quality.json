@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 2.903,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 386,
+      "completion_tokens": 348,
+      "completion_tokens_details": {
+        "reasoning_tokens": 227
+      }
+    },
+    "reasoning_len": 584,
+    "content": "Using repeated squaring modulo \\(97\\):\n\n1. \\(17^2 = 289 \\equiv 289 - 2(97) = 95 \\equiv -2 \\pmod{97}\\).\n2. \\(17^4 = (17^2)^2 \\equiv (-2)^2 = 4 \\pmod{97}\\).\n3. \\(17^5 = 17^4 \\cdot 17 \\equiv 4 \\cdot 17 = 68 \\pmod{97}\\).\n\nSince \\(0 \\le 68 < 97\\), the final integer is:\n\n68",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 19.001,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 2106,
+      "completion_tokens": 2028,
+      "completion_tokens_details": {
+        "reasoning_tokens": 1638
+      }
+    },
+    "reasoning_len": 6953,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "class LRUCache:\n    class _Node:\n        __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n        def __init__(self, key=0, value=0):\n            self.key = key\n            self.value = value\n            self.prev = None\n            self.next = None\n\n    def __init__(self, capacity: int) -> None:\n        self.capacity = capacity\n        self._nodes = {}\n        self._head = self._Node()\n        self._tail = self._Node()\n        self._head.next = self._tail\n        self._tail.prev = self._head\n\n    def _detach(self, node) -> None:\n        node.prev.next = node.next\n        node.next.prev = node.prev\n\n    def _insert_front(self, node) -> None:\n        node.prev = self._head\n        node.next = self._head.next\n        self._head.next.prev = node\n        self._head.next = node\n\n    def get(self, key: int) -> int:\n        node = self._nodes.get(key)\n        if node is None:\n            return -1\n        self._detach(node)\n        self._insert_front(node)\n        return node.value\n\n    def put(self, key: int, value: int) -> None:\n        if self.capacity <= 0:\n            return\n\n        node = self._nodes.get(key)\n        if node is not None:\n            node.value = value\n            self._detach(node)\n            self._insert_front(node)\n            return\n\n        node = self._Node(key, value)\n        self._nodes[key] = node\n        self._insert_front(node)\n\n        if len(self._nodes) > self.capacity:\n            lru = self._tail.prev\n            self._detach(lru)\n            del self._nodes[lru.key]\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 4.253,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 155,
+      "completion_tokens": 52,
+      "completion_tokens_details": {
+        "reasoning_tokens": 30
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "n3NOB3xlG",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}

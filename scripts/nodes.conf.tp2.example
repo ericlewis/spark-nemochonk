@@ -1,0 +1,18 @@
+# Copy to scripts/nodes.conf.tp2 (or pass NODES_CONF=...) and edit for your 2 DGX Sparks
+# connected over 200GbE RoCEv2.
+# Rank 0 is the head node (runs launch_tp2.sh and serves the OpenAI API on :8000).
+# Format: "rank:name:fabric_ip:role:ssh_target[:hf_cache_dir]"
+# Use "local" as ssh_target for the local head node, or user@ip for SSH targets.
+
+SSH_USER="${USER}"
+HF_CACHE_DIR="${HOME}/.cache/huggingface"
+CACHE_DIR="${HOME}/.cache/spark-nemochonk"
+MODEL_DIR="/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc"
+ROCE_HCA="rocep1s0f1,roceP2p1s0f1"
+ROCE_SUBNETS='{"rocep1s0f1":"192.168.100.0/24","roceP2p1s0f1":"192.168.101.0/24"}'
+NCCL_IFNAME="enp1s0f1np1"
+
+NODES=(
+  "0:spark-0:192.168.100.1:head:local:${HF_CACHE_DIR}"
+  "1:spark-1:192.168.100.2:worker:${SSH_USER}@192.168.100.2:${HF_CACHE_DIR}"
+)
