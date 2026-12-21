@@ -46,10 +46,11 @@ For the concise quick start and recommended presets, see [`README.md`](../README
 | Stage R2 (`fast-v12` 8× 1M All-In `int3_g64_h64`, `3/4/3`) | 116.5 (153.2ms) | 118.9 | 119.7 | **134.4** (**4063.5ms**) | 243.9 (353.8ms) | 364.7 (622.1ms) |
 | Stage R3a (`fast-v12` 8× 1M `top_k=10` + Tier 2 `uint2` MTP/`pad_n=128`/`bsd`) | 85.8 (157.5ms) | 81.0 | 96.8 | 104.9 (4502.0ms) | 189.9 (393.9ms) | 328.1 (617.2ms) |
 | Stage R3b (`fast-v12` 8× 1M `R2` + Tier 2 `uint2` MTP/`pad_n=128`/`bsd`) | 95.4 (156.9ms) | 99.9 | **119.8** | 104.0 (4342.1ms) | 229.6 (342.5ms) | 340.5 (608.2ms) |
-| **Stage R4 (`fast-v13` 8× 1M CHAMPION `--preset champion`)** | **117.4** (147.0ms) | **127.4** | **123.9** | 124.5 (4369.5ms) | **261.8** (331.8ms) | **402.7** (553.0ms) |
+| Stage R4 (`fast-v13` 8× 1M, `7.0.0-1025` / `580.178.04`) | 117.4 (147.0ms) | **127.4** | 123.9 | 124.5 (4369.5ms) | 261.8 (331.8ms) | 402.7 (553.0ms) |
+| **Stage R4b (`fast-v13` 8× 1M CHAMPION, `7.0.0-1027` / `580.196.07`)** | 115.7 (**146.8ms**) | 124.0 | **126.9** | **136.2** (**2542.5ms**) | **263.1** (**330.7ms**) | **422.7** (604.1ms) |
 
-Cumulative speedup Baseline (4× `preview`) → **Stage R4 (`fast-v13`, 8× 1M Champion)**:
-**`4.95×`** prose-low (`4.72×` TTFT) · **`4.92×`** prose-high · **`5.00×`** code · **`4.03×`** 4k · **`4.10×`** `c=4` · **`4.43×`** `c=8` (`402.7 tok/s`!)
+Cumulative speedup Baseline (4× `preview`) → **Stage R4b (`fast-v13` + kernel `7.0.0-1027` / driver `580.196.07`, 8× 1M Champion)**:
+**`4.88×`** prose-low (`4.72×` TTFT) · **`4.79×`** prose-high · **`5.12×`** code · **`4.41×`** 4k (`2.13×` TTFT!) · **`4.12×`** `c=4` · **`4.65×`** `c=8` (`422.7 tok/s`!)
 
 ---
 
