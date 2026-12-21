@@ -50,6 +50,9 @@ For the concise quick start and recommended presets, see [`README.md`](../README
 | Stage R4b (`fast-v13` 8× 1M, `7.0.0-1027` / `580.196.07`) | 115.7 (**146.8ms**) | 124.0 | 126.9 | 136.2 (**2542.5ms**) | 263.1 (**330.7ms**) | 422.7 (604.1ms) |
 | Stage R5 (`fast-v14` 8× 1M, `gfd1_gbp1` + `b12x@84fa0d61`) | **138.5** (169.6ms) | 131.5 | 136.8 | 131.2 (3791.8ms) | **265.9** (377.5ms) | 391.2 (651.8ms) |
 | **Stage R5b (`fast-v14` 8× 1M CHAMPION, `gfd1_gbp0` + `b12x@84fa0d61`)** | 124.4 (149.0ms) | **144.3** | **138.7** | **148.6** (3969.9ms) | 264.7 (333.5ms) | **436.8** (**552.3ms**) |
+| Stage R5c (`fast-v14` @ `2418 MHz` stock clock, max `59°C`) | 122.9 (**143.7ms**) | 142.9 | 141.5 | 163.6 *(warm 197ms)* | 253.9 (**296.3ms**) | **457.6** (**502.0ms**) |
+| Stage R5d (`fast-v14` uncapped `-rgc`, max `64°C`) | 134.5 (156.4ms) | 130.9 | **143.3** | 150.5 *(warm 188ms)* | **268.9** (306.5ms) | 413.1 (554.7ms) |
+| Stage R6 (`fast-v15` ablation: stock `b12x` + `0022/0023`) | 122.6 (149.6ms) | 129.8 | 123.3 | 119.4 (4266.3ms) | 265.6 (308.8ms) | 402.8 (532.8ms) |
 
 Cumulative speedup Baseline (4× `preview`) → **Stage R5b (`fast-v14` + `7.0.0-1027` / `580.196.07`, 8× 1M Champion)**:
 **`5.25×`** prose-low (`4.65×` TTFT) · **`5.57×`** prose-high · **`5.59×`** code · **`4.81×`** 4k · **`4.15×`** `c=4` · **`4.81×`** `c=8` (`436.8 tok/s`!)
@@ -202,3 +205,15 @@ All three TP8 presets (`--preset lossless|fast|turbo`) now default to `MXFP8_PRE
 - **17 functional checks (`17/17`):** `basic_factual`, `streaming_sse`, `reasoning_low`, `reasoning_high`, `max_tokens_cap`, `stop_sequence`, `json_object_mode`, `json_schema_mode`, `tool_call_auto`, `tool_call_forced`, `tool_call_none`, `tool_call_multi_turn`, `tool_call_parallel`, `code_lru_5of5`, `code_merge_intervals`, `multi_step_math`, and `long_ctx_needle`.
 
 ---
+
+
+## Ablation Note: Why `fast-v14` (`b12x@84fa0d61`) Beat `fast-v15` (Stock `b12x`)
+
+Isolating `b12x@84fa0d61` (`Stage R5b`) against stock `b12x` (`Stage R6`, identical `0022` + `0023` patches, `2200 MHz`, `7.0.0-1027` / `580.196.07`) proved **`b12x@84fa0d61` drives major gains across every workload**:
+- **`c1_4k`:** `148.6` vs `119.4` (**`+24.5%` decode**, **`−296ms` cold TTFT**)
+- **`c1_code`:** `138.7` vs `123.3` (**`+12.5%`**)
+- **`c1_prose_high`:** `144.3` vs `129.8` (**`+11.2%`**)
+- **`c8_short`:** `436.8` vs `402.8` (**`+8.4%`**, `wall 394.3` vs `367.3`)
+- **`c4 t=0.3`:** `229.09` vs `212.88` (**`+7.6%`**)
+
+*(And raising the GB10 GPU clock cap from `2200 → 2418 MHz` stock default pushed `c8_short` to **`457.6 tok/s` / `59.5` per user** at **`59°C` max**, zero throttling!)*

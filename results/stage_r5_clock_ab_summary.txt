@@ -1,0 +1,76 @@
+=== STAGE R5b CLOCK A/B SUMMARY ===
+timestamp_utc=2026-12-21T22:33:52Z
+
+=== 1. SET 2418 MHz ===
+--- GPU_SAMPLE: 2418MHz_pre ---
+  rank0: 47, 12.48 W, 2405 MHz, 0x0000000000000000
+  rank1: 50, 13.81 W, 2411 MHz, 0x0000000000000000
+  rank2: 42, 10.69 W, 2398 MHz, 0x0000000000000000
+  rank3: 50, 12.98 W, 2398 MHz, 0x0000000000000000
+  rank4: 44, 10.18 W, 2405 MHz, 0x0000000000000000
+  rank5: 51, 13.03 W, 2405 MHz, 0x0000000000000000
+  rank6: 48, 12.64 W, 2411 MHz, 0x0000000000000000
+  rank7: 49, 12.21 W, 2411 MHz, 0x0000000000000000
+  max_temp_c=51
+=== WARMUP ===
+warmup ok: 64 toks in 0.76 s
+[c1_prose_low] c=1 eff=low | TTFT=143.7ms | decode=122.9 tok/s (per-req 122.9) | wall=115.3+-18.31 tok/s | prompt=58 comp=256
+[c1_prose_high] c=1 eff=high | TTFT=164.1ms | decode=142.9 tok/s (per-req 142.9) | wall=131.5+-7.71 tok/s | prompt=51 comp=256
+[c1_code] c=1 eff=low | TTFT=157.0ms | decode=141.5 tok/s (per-req 141.5) | wall=130.6+-6.49 tok/s | prompt=58 comp=256
+[c1_4k] c=1 eff=low | TTFT=197.1ms | decode=163.6 tok/s (per-req 163.6) | wall=145.8+-2.54 tok/s | prompt=7342 comp=256
+[c4_short] c=4 eff=low | TTFT=296.3ms | decode=253.9 tok/s (per-req 69.1) | wall=245.5+-17.57 tok/s | prompt=49 comp=256
+[c8_short] c=8 eff=low | TTFT=502.0ms | decode=457.6 tok/s (per-req 59.5) | wall=412.9+-20.77 tok/s | prompt=49 comp=256
+Saved results/stage_r5c_tp8_v14_clk2418_bench.json
+--- GPU_SAMPLE: 2418MHz_post ---
+  rank0: 57, 30.65 W, 2398 MHz, 0x0000000000000000
+  rank1: 58, 26.46 W, 2398 MHz, 0x0000000000000000
+  rank2: 49, 17.07 W, 2411 MHz, 0x0000000000000000
+  rank3: 58, 14.39 W, 2411 MHz, 0x0000000000000000
+  rank4: 51, 10.80 W, 2405 MHz, 0x0000000000000000
+  rank5: 59, 14.74 W, 2411 MHz, 0x0000000000000000
+  rank6: 55, 14.08 W, 2405 MHz, 0x0000000000000000
+  rank7: 56, 13.17 W, 2405 MHz, 0x0000000000000000
+  max_temp_c=59
+
+=== 2. SET UNCAPPED (-rgc) ===
+--- GPU_SAMPLE: rgc_pre ---
+  rank0: 51, 13.12 W, 2405 MHz, 0x0000000000000000
+  rank1: 54, 14.56 W, 2398 MHz, 0x0000000000000000
+  rank2: 46, 11.53 W, 2411 MHz, 0x0000000000000000
+  rank3: 55, 13.99 W, 2411 MHz, 0x0000000000000000
+  rank4: 48, 10.46 W, 2405 MHz, 0x0000000000000000
+  rank5: 56, 14.25 W, 2411 MHz, 0x0000000000000000
+  rank6: 53, 13.28 W, 2411 MHz, 0x0000000000000000
+  rank7: 53, 12.88 W, 2405 MHz, 0x0000000000000000
+  max_temp_c=56
+=== WARMUP ===
+warmup ok: 64 toks in 0.68 s
+[c1_prose_low] c=1 eff=low | TTFT=156.4ms | decode=134.5 tok/s (per-req 134.5) | wall=124.7+-11.62 tok/s | prompt=58 comp=256
+[c1_prose_high] c=1 eff=high | TTFT=146.7ms | decode=130.9 tok/s (per-req 130.9) | wall=122.2+-1.22 tok/s | prompt=51 comp=256
+[c1_code] c=1 eff=low | TTFT=154.1ms | decode=143.3 tok/s (per-req 143.3) | wall=132.4+-6.42 tok/s | prompt=58 comp=256
+[c1_4k] c=1 eff=low | TTFT=188.0ms | decode=150.5 tok/s (per-req 150.5) | wall=136.0+-7.54 tok/s | prompt=7342 comp=256
+[c4_short] c=4 eff=low | TTFT=306.5ms | decode=268.9 tok/s (per-req 70.8) | wall=254.5+-35.38 tok/s | prompt=49 comp=256
+[c8_short] c=8 eff=low | TTFT=554.7ms | decode=413.1 tok/s (per-req 57.7) | wall=394.9+-16.66 tok/s | prompt=49 comp=256
+Saved results/stage_r5d_tp8_v14_clkrgc_bench.json
+--- GPU_SAMPLE: rgc_post ---
+  rank0: 63, 39.87 W, 2509 MHz, 0x0000000000000000
+  rank1: 62, 30.98 W, 2411 MHz, 0x0000000000000000
+  rank2: 54, 19.78 W, 2411 MHz, 0x0000000000000000
+  rank3: 62, 15.20 W, 2411 MHz, 0x0000000000000000
+  rank4: 55, 11.50 W, 2398 MHz, 0x0000000000000000
+  rank5: 64, 15.72 W, 2398 MHz, 0x0000000000000000
+  rank6: 60, 15.05 W, 2405 MHz, 0x0000000000000000
+  rank7: 60, 13.69 W, 2405 MHz, 0x0000000000000000
+  max_temp_c=64
+
+=== 3. RESTORE 2200 MHz ===
+--- GPU_SAMPLE: 2200MHz_restored ---
+  rank0: 54, 10.76 W, 2190 MHz, 0x0000000000000000
+  rank1: 57, 11.65 W, 2177 MHz, 0x0000000000000000
+  rank2: 48, 8.99 W, 2190 MHz, 0x0000000000000000
+  rank3: 57, 10.97 W, 2184 MHz, 0x0000000000000000
+  rank4: 50, 8.31 W, 2190 MHz, 0x0000000000000000
+  rank5: 59, 11.00 W, 2184 MHz, 0x0000000000000000
+  rank6: 55, 10.97 W, 2190 MHz, 0x0000000000000000
+  rank7: 56, 10.66 W, 2190 MHz, 0x0000000000000000
+  max_temp_c=59
