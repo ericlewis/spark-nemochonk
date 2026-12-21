@@ -2,7 +2,7 @@
 
 **Fast, reproducible inference for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on 2×, 4×, or 8× NVIDIA DGX Sparks (`aarch64` GB10, SM 12.1) over 200GbE RoCEv2.**
 
-- **8× Sparks (`--preset champion`, `1M` ctx):** **`105–136 tok/s`** single-user · **`263.1 tok/s`** `c=4` · **`422.7 tok/s`** `c=8` (`56.9`/user!) · **`0.15s`** TTFT · **`4.66M` KV tokens (`4.44×`)** *(DGX OS kernel `7.0.0-1027` + driver `580.196.07`)*
+- **8× Sparks (`--preset champion`, `1M` ctx):** **`106–149 tok/s`** single-user · **`264.7 tok/s`** `c=4` (`71.9`/user) · **`436.8 tok/s`** `c=8` (`57.5`/user!) · **`0.149s`** TTFT · **`4.70M` KV tokens (`4.48×`)** *(`fast-v14` + kernel `7.0.0-1027` / driver `580.196.07`)*
 - **2× Sparks (`--preset lossless`, `262k` ctx):** **`38.0–52.5 tok/s`** single-user · **`79.2–94.1 tok/s`** `c=4` · **`137.5 tok/s`** `c=8` — *zero offline calibration*
 - **Same quality bar everywhere:** **`49/50` GSM8K-50** (`effort=low`) · **`17/17` functional checks** (1st try) · **`3/3` quality gate**
 - **Upstream contribution:** [`vllm-project/vllm#75713`](https://github.com/vllm-project/vllm/pull/75713) (`MistralLarge5: implement compute_logits_local for batch-sharded sampling`)
@@ -11,23 +11,23 @@
 
 ## Performance at a Glance
 
-| Metric | Stock `4×` BF16 | `tonyd2wild` `4×` Default (MTP 3) | **Our `2×` (`Q1`)** | **Our `4×` (`J4a`)** | **Our `8×` MXFP4 (`O2`)** | **Our `8×` Champion (`R4b`)** |
+| Metric | Stock `4×` BF16 | `tonyd2wild` `4×` Default (MTP 3) | **Our `2×` (`Q1`)** | **Our `4×` (`J4a`)** | **Our `8×` MXFP4 (`O2`)** | **Our `8×` Champion (`R5b`)** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Launch command** | — | — | `tp2 --preset lossless` | `tp4 --preset lossless` | `tp8 --preset lossless` | **`tp8 --preset champion`** |
 | **Context / KV pool** | `1M` / `2.97M` | `1M` / `3.39M` (`3.24×`) | `262k` / `496k` (`1.89×`) | `256k` / `~3.08M` | `1M` / `3.74M` (`3.57×`) | **`1M` / `4.69M` (`4.47×`)** |
 | **Weights / rank** | `63.95 GiB` | `60.92 GiB` | `89.79 GiB` | `~57.1 GiB` | `33.84 GiB` | **`25.79 GiB`** |
-| **GSM8K-50 (`effort=low`)** | `49/50` (`53s`) | `49/50` (`44s`) | **`49/50`** (`56.4s`) | **`49/50`** (`40.6s`) | **`49/50`** (`31.8s`) | **`49/50` (`24.8s`)** |
+| **GSM8K-50 (`effort=low`)** | `49/50` (`53s`) | `49/50` (`44s`) | **`49/50`** (`56.4s`) | **`49/50`** (`40.6s`) | **`49/50`** (`31.8s`) | **`49/50` (`25.3s`)** |
 | **Functional / quality** | `17/17` / `5/5` | `17/17` / `5/5` | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17`** / `3/3` |
-| **`c1` decode (`t=0.3`)** | `36.2 tok/s` | `57.3 tok/s` | `38.7 tok/s` | `57.5 tok/s` | `77.2 tok/s` | **`107.0 tok/s`** |
-| **`c1` decode (`t=1.0` prose/code)** | — | — | `38.4–52.5` | `60.3–78.4` | `83.0–104.3` | **`115.7–136.2 tok/s`** |
-| **`c1` e2e (`400 tok`, `t=0 / t=0.3`)** | `24.8` | `42.0` | `37.0 / 37.6` | `53.3 / 53.1` | `84.4 / 75.0` | **`100.7 / 103.2 tok/s`** |
-| **`c1` TTFT** | `0.57 s` | `0.49 s` | `0.29 s` | `0.57 s` | `0.15 s` | **`0.146 s`** |
-| **`c4` combined (`t=0.3` / `t=1.0`)** | `48.2` | `71.5` | `79.2 / 94.1` | `116.9 / 122.3` | `170.9 / 182.5` | **`235.8 / 263.1 tok/s`** |
-| **`c8` combined (`t=1.0`)** | — | — | `137.5` | `199.3` | `275.0` | **`422.7 tok/s` (`56.9`/user)** |
-| **vs `tonyd2wild` `4×` Default** | `0.63×` `c1` | baseline | **`1.11×` `c4`** on 2 nodes | **`1.63×` `c4`** on 4 nodes | **`1.35×` `c1` / `2.39×` `c4`** | **`1.87×` `c1` / `3.30–3.68×` `c4` / `3.4×` TTFT** |
-| **vs Stock `4×` BF16** | baseline | `1.58×` `c1` | **`1.64×` `c4`** on 2 nodes | **`2.43×` `c4`** on 4 nodes | **`2.13×` `c1` / `3.55×` `c4`** | **`2.96×` `c1` / `4.89–5.46×` `c4` / `3.9×` TTFT** |
+| **`c1` decode (`t=0.3`)** | `36.2 tok/s` | `57.3 tok/s` | `38.7 tok/s` | `57.5 tok/s` | `77.2 tok/s` | **`111.0 tok/s`** |
+| **`c1` decode (`t=1.0` prose/code)** | — | — | `38.4–52.5` | `60.3–78.4` | `83.0–104.3` | **`124.4–148.6 tok/s`** |
+| **`c1` e2e (`400 tok`, `t=0 / t=0.3`)** | `24.8` | `42.0` | `37.0 / 37.6` | `53.3 / 53.1` | `84.4 / 75.0` | **`102.3 / 106.7 tok/s`** |
+| **`c1` TTFT** | `0.57 s` | `0.49 s` | `0.29 s` | `0.57 s` | `0.15 s` | **`0.149 s`** |
+| **`c4` combined (`t=0.3` / `t=1.0`)** | `48.2` | `71.5` | `79.2 / 94.1` | `116.9 / 122.3` | `170.9 / 182.5` | **`229.1 / 264.7 tok/s`** |
+| **`c8` combined (`t=1.0`)** | — | — | `137.5` | `199.3` | `275.0` | **`436.8 tok/s` (`57.5`/user)** |
+| **vs `tonyd2wild` `4×` Default** | `0.63×` `c1` | baseline | **`1.11×` `c4`** on 2 nodes | **`1.63×` `c4`** on 4 nodes | **`1.35×` `c1` / `2.39×` `c4`** | **`1.94×` `c1` / `3.20–3.70×` `c4` / `3.3×` TTFT** |
+| **vs Stock `4×` BF16** | baseline | `1.58×` `c1` | **`1.64×` `c4`** on 2 nodes | **`2.43×` `c4`** on 4 nodes | **`2.13×` `c1` / `3.55×` `c4`** | **`3.07×` `c1` / `4.75–5.49×` `c4` / `3.8×` TTFT** |
 
-Full historical progression (`Stage A` → `Stage R4b`), per-stage tables, and 3-bit MoE memory math live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Full historical progression (`Stage A` → `Stage R5b`), per-stage tables, and 3-bit MoE memory math live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 
@@ -39,7 +39,7 @@ Full historical progression (`Stage A` → `Stage R4b`), per-stage tables, and 3
 
 ### 1. Build the image (on every node)
 ```bash
-docker build -t nemochonk-vllm:fast-v13 .
+docker build -t nemochonk-vllm:fast-v14 .
 ```
 *(Already on an earlier `fast-v*` image? See [`docker/deltas/`](docker/deltas/) for fast incremental delta Dockerfiles.)*
 
@@ -54,7 +54,7 @@ cp scripts/nodes.conf.tp8.example scripts/nodes.conf.tp8 && $EDITOR scripts/node
 
 ### 3. Launch with one command
 ```bash
-# 8-Spark champion (Stage R4b — 105–136 c1 / 263 c4 / 423 c8, 1M ctx, 4.66M KV)
+# 8-Spark champion (Stage R5b — 106–149 c1 / 265 c4 / 437 c8, 1M ctx, 4.70M KV)
 ./scripts/launch_tp8.sh --preset champion
 
 # 8-Spark native MXFP4 lossless (no 3-bit requant, zero MoE pruning, 3.74M KV)
@@ -84,7 +84,7 @@ Run `./scripts/launch_tp8.sh --help` (or `launch_tp4.sh` / `launch_tp2.sh --help
 
 | Script | Preset | Routed MoE | Spec Decode | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| `launch_tp8.sh` | `champion` *(alias: `r4`)* | `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, `pad_n=128` | `3/4/3` dynamic, gated lenient `0.8`, `bsd` | **Recommended daily driver** (`422.7 c8`, `4.66M` KV) |
+| `launch_tp8.sh` | `champion` *(alias: `r4`)* | `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, `pad_n=128` | `3/4/3` dynamic, gated lenient `0.8`, `bsd` | **Recommended daily driver** (`436.8 c8`, `4.70M` KV) |
 | `launch_tp8.sh` | `smart` | MXFP4 (or `--moe-3bit`), `top_k=8` | `3/4/3` dynamic, gated lenient `0.6` | Balanced dynamic spec without extra pruning |
 | `launch_tp8.sh` | `lossless` | Native MXFP4, `top_k=10` | `MTP=3`, exact `delta=0.0` | Maximum fidelity on 8 Sparks |
 | `launch_tp8.sh` | `fast` / `turbo` | Native MXFP4, `top_k=6` | `MTP=4` / `MTP=5`, lenient `0.6` / `1.1` | Higher speed without 3-bit MoE |
@@ -149,6 +149,9 @@ Common overrides: `--image <tag>`, `--max-model-len <N>`, `--gmu <float>`, `--mo
 - `0019-ml5-gated-lenient-and-humming-3bit-moe.patch` — `--lenient-gated` + online Humming 3-bit MoE (`VLLM_ML5_MOE_3BIT`).
 - `0020-ml5-layerwise-3bit-moe-load.patch` — Layerwise meta-device + chunked (`32`) 3-bit MoE requant, `--humming-pad-n`, `--mtp-moe-bits`, `--batch-sharded-draft`.
 - `0021-ml5-batch-shard-triton-warmup.patch` — Pre-warms `_pack_sampler_output_kernel` & `_unpack_gathered_output_kernel` across all `BLOCK_SIZE` (`1..16`) & stride buckets (`0` cold batch-shard JIT warnings).
+- `0022-fla-layernorm-guard-no-contig-and-pdl.patch` — Backport of `vllm#76495`: removes redundant `@input_guard` `.contiguous()` copies at `M >= 2` and enables SM 12.1 PDL in FLA `layernorm_guard.py` across all 40 GDP layers.
+- `0023-ml5-gdp-fused-decode-and-b12x-prefill.patch` — Opt-in fused Triton GDP decode (`VLLM_ML5_GDP_FUSED_DECODE=1`, FP32 registers across Householder + MTP window), opt-in `b12x` CuTe-DSL GDP prefill (`VLLM_ML5_GDP_B12X_PREFILL=1`), and `b12x_swizzle_block_scale` compat for `b12x@84fa0d61`.
+- `patches/b12x/` — `0001` composite-plan guard + `0002` FlashInfer PR `#11043` SM 12x UE8M0 PTX fix applied to `local-inference-lab/flashinfer@84fa0d61`.
 
 </details>
 
@@ -156,4 +159,4 @@ Common overrides: `--image <tag>`, `--max-model-len <N>`, `--gmu <float>`, `--mo
 
 ## Credits & License
 - Licensed under the Apache License 2.0 ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)).
-- Adapted & built on top of [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41f), [`christopherowen/dgx-spark-networking`](https://github.com/christopherowen/dgx-spark-networking), [`tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark`](https://github.com/tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark) (`0012`), and [`tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark`](https://github.com/tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark).
+- Adapted & built on top of [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41f), [`christopherowen/dgx-spark-networking`](https://github.com/christopherowen/dgx-spark-networking), [`tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark`](https://github.com/tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark) (`0012`), and [`tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark`](https://github.com/tonyd2wild/Mistral5-NemoChonk-Flash-4x-DGX-Spark), [`getrefined/nemochonk-flash-4x-dgx-spark`](https://github.com/getrefined/nemochonk-flash-4x-dgx-spark), [`local-inference-lab/flashinfer@84fa0d61`](https://github.com/local-inference-lab/flashinfer/commit/84fa0d61), `mistral/Mistral5-NemoChonk-Preview#15`, and `vllm-project/vllm#76495`.

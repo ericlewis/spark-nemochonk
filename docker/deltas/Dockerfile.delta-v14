@@ -1,0 +1,21 @@
+FROM nemochonk-vllm:fast-v13
+COPY tmp_v14/b12x-84fa0d61.tar.gz tmp_v14/SHA256SUMS /tmp/b12x/
+COPY patches/b12x/ /tmp/patches/b12x/
+COPY patches/vllm/0022-fla-layernorm-guard-no-contig-and-pdl.patch \
+     patches/vllm/0023-ml5-gdp-fused-decode-and-b12x-prefill.patch \
+     /tmp/patches/vllm/
+RUN set -eu; \
+    S=/opt/venv/lib/python3.12/site-packages; \
+    cd /tmp/b12x; grep " b12x-84fa0d61.tar.gz$" SHA256SUMS | sha256sum -c -; \
+    rm -rf "$S/flashinfer/experimental/b12x" "$S/b12x"; \
+    tar -xzf b12x-84fa0d61.tar.gz -C "$S"; \
+    mkdir -p /opt/spark-nemochonk && rm -rf /opt/spark-nemochonk/b12x-licences; \
+    if [ -d "$S/b12x-licences" ]; then mv "$S/b12x-licences" /opt/spark-nemochonk/; fi; \
+    echo "84fa0d61" > /opt/spark-nemochonk/b12x-revision; \
+    cd "$S"; \
+    for p in /tmp/patches/b12x/*.patch; do patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"; done; \
+    python3 -m compileall -q "$S/b12x" "$S/flashinfer/experimental/b12x" >/dev/null; \
+    cd /workspace/vllm; \
+    git apply /tmp/patches/vllm/0022-fla-layernorm-guard-no-contig-and-pdl.patch; \
+    git apply /tmp/patches/vllm/0023-ml5-gdp-fused-decode-and-b12x-prefill.patch; \
+    rm -rf /tmp/b12x /tmp/patches

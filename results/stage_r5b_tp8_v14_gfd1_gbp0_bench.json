@@ -1,0 +1,282 @@
+{
+  "model": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+  "topology": "tp8-switched (rank0..rank7)",
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "min_p": 0.005,
+    "max_tokens": 256
+  },
+  "benchmarks": [
+    {
+      "name": "c1_prose_low",
+      "concurrency": 1,
+      "reasoning_effort": "low",
+      "repeats": [
+        {
+          "rep": 1,
+          "prompt_tokens_total": 58,
+          "completion_tokens_total": 256,
+          "wall_s": 2.165,
+          "mean_ttft_ms": 145.7,
+          "agg_wall_tok_s": 118.27,
+          "agg_decode_tok_s": 126.31,
+          "mean_per_req_decode_tok_s": 126.31
+        },
+        {
+          "rep": 2,
+          "prompt_tokens_total": 58,
+          "completion_tokens_total": 256,
+          "wall_s": 2.047,
+          "mean_ttft_ms": 145.5,
+          "agg_wall_tok_s": 125.06,
+          "agg_decode_tok_s": 134.1,
+          "mean_per_req_decode_tok_s": 134.1
+        },
+        {
+          "rep": 3,
+          "prompt_tokens_total": 58,
+          "completion_tokens_total": 256,
+          "wall_s": 2.419,
+          "mean_ttft_ms": 155.7,
+          "agg_wall_tok_s": 105.81,
+          "agg_decode_tok_s": 112.65,
+          "mean_per_req_decode_tok_s": 112.65
+        }
+      ],
+      "mean_ttft_ms": 149.0,
+      "mean_agg_wall_tok_s": 116.4,
+      "stdev_agg_wall_tok_s": 9.76,
+      "mean_agg_decode_tok_s": 124.4,
+      "mean_per_req_decode_tok_s": 124.4,
+      "stdev_per_req_decode_tok_s": 10.86,
+      "prompt_tokens_avg": 58.0,
+      "completion_tokens_avg": 256.0
+    },
+    {
+      "name": "c1_prose_high",
+      "concurrency": 1,
+      "reasoning_effort": "high",
+      "repeats": [
+        {
+          "rep": 1,
+          "prompt_tokens_total": 51,
+          "completion_tokens_total": 256,
+          "wall_s": 1.857,
+          "mean_ttft_ms": 167.0,
+          "agg_wall_tok_s": 137.88,
+          "agg_decode_tok_s": 150.92,
+          "mean_per_req_decode_tok_s": 150.92
+        },
+        {
+          "rep": 2,
+          "prompt_tokens_total": 51,
+          "completion_tokens_total": 256,
+          "wall_s": 2.04,
+          "mean_ttft_ms": 180.4,
+          "agg_wall_tok_s": 125.51,
+          "agg_decode_tok_s": 137.15,
+          "mean_per_req_decode_tok_s": 137.16
+        },
+        {
+          "rep": 3,
+          "prompt_tokens_total": 51,
+          "completion_tokens_total": 256,
+          "wall_s": 1.922,
+          "mean_ttft_ms": 160.8,
+          "agg_wall_tok_s": 133.17,
+          "agg_decode_tok_s": 144.76,
+          "mean_per_req_decode_tok_s": 144.76
+        }
+      ],
+      "mean_ttft_ms": 169.4,
+      "mean_agg_wall_tok_s": 132.2,
+      "stdev_agg_wall_tok_s": 6.24,
+      "mean_agg_decode_tok_s": 144.3,
+      "mean_per_req_decode_tok_s": 144.3,
+      "stdev_per_req_decode_tok_s": 6.89,
+      "prompt_tokens_avg": 51.0,
+      "completion_tokens_avg": 256.0
+    },
+    {
+      "name": "c1_code",
+      "concurrency": 1,
+      "reasoning_effort": "low",
+      "repeats": [
+        {
+          "rep": 1,
+          "prompt_tokens_total": 58,
+          "completion_tokens_total": 256,
+          "wall_s": 2.09,
+          "mean_ttft_ms": 181.2,
+          "agg_wall_tok_s": 122.5,
+          "agg_decode_tok_s": 133.61,
+          "mean_per_req_decode_tok_s": 133.61
+        },
+        {
+          "rep": 2,
+          "prompt_tokens_total": 58,
+          "completion_tokens_total": 256,
+          "wall_s": 1.882,
+          "mean_ttft_ms": 141.9,
+          "agg_wall_tok_s": 136.03,
+          "agg_decode_tok_s": 146.54,
+          "mean_per_req_decode_tok_s": 146.54
+        },
+        {
+          "rep": 3,
+          "prompt_tokens_total": 58,
+          "completion_tokens_total": 256,
+          "wall_s": 2.021,
+          "mean_ttft_ms": 143.7,
+          "agg_wall_tok_s": 126.68,
+          "agg_decode_tok_s": 135.85,
+          "mean_per_req_decode_tok_s": 135.85
+        }
+      ],
+      "mean_ttft_ms": 155.6,
+      "mean_agg_wall_tok_s": 128.4,
+      "stdev_agg_wall_tok_s": 6.93,
+      "mean_agg_decode_tok_s": 138.7,
+      "mean_per_req_decode_tok_s": 138.7,
+      "stdev_per_req_decode_tok_s": 6.91,
+      "prompt_tokens_avg": 58.0,
+      "completion_tokens_avg": 256.0
+    },
+    {
+      "name": "c1_4k",
+      "concurrency": 1,
+      "reasoning_effort": "low",
+      "repeats": [
+        {
+          "rep": 1,
+          "prompt_tokens_total": 7342,
+          "completion_tokens_total": 256,
+          "wall_s": 5.573,
+          "mean_ttft_ms": 3904.2,
+          "agg_wall_tok_s": 45.94,
+          "agg_decode_tok_s": 152.84,
+          "mean_per_req_decode_tok_s": 152.84
+        },
+        {
+          "rep": 2,
+          "prompt_tokens_total": 7342,
+          "completion_tokens_total": 256,
+          "wall_s": 5.47,
+          "mean_ttft_ms": 3762.5,
+          "agg_wall_tok_s": 46.8,
+          "agg_decode_tok_s": 149.36,
+          "mean_per_req_decode_tok_s": 149.36
+        },
+        {
+          "rep": 3,
+          "prompt_tokens_total": 7342,
+          "completion_tokens_total": 256,
+          "wall_s": 6.02,
+          "mean_ttft_ms": 4243.0,
+          "agg_wall_tok_s": 42.52,
+          "agg_decode_tok_s": 143.47,
+          "mean_per_req_decode_tok_s": 143.47
+        }
+      ],
+      "mean_ttft_ms": 3969.9,
+      "mean_agg_wall_tok_s": 45.1,
+      "stdev_agg_wall_tok_s": 2.26,
+      "mean_agg_decode_tok_s": 148.6,
+      "mean_per_req_decode_tok_s": 148.6,
+      "stdev_per_req_decode_tok_s": 4.74,
+      "prompt_tokens_avg": 7342.0,
+      "completion_tokens_avg": 256.0
+    },
+    {
+      "name": "c4_short",
+      "concurrency": 4,
+      "reasoning_effort": "low",
+      "repeats": [
+        {
+          "rep": 1,
+          "prompt_tokens_total": 196,
+          "completion_tokens_total": 1024,
+          "wall_s": 4.169,
+          "mean_ttft_ms": 424.2,
+          "agg_wall_tok_s": 245.6,
+          "agg_decode_tok_s": 262.82,
+          "mean_per_req_decode_tok_s": 72.16
+        },
+        {
+          "rep": 2,
+          "prompt_tokens_total": 196,
+          "completion_tokens_total": 1024,
+          "wall_s": 3.987,
+          "mean_ttft_ms": 288.4,
+          "agg_wall_tok_s": 256.82,
+          "agg_decode_tok_s": 265.59,
+          "mean_per_req_decode_tok_s": 72.47
+        },
+        {
+          "rep": 3,
+          "prompt_tokens_total": 196,
+          "completion_tokens_total": 1024,
+          "wall_s": 3.991,
+          "mean_ttft_ms": 287.8,
+          "agg_wall_tok_s": 256.6,
+          "agg_decode_tok_s": 265.65,
+          "mean_per_req_decode_tok_s": 71.15
+        }
+      ],
+      "mean_ttft_ms": 333.5,
+      "mean_agg_wall_tok_s": 253.0,
+      "stdev_agg_wall_tok_s": 6.42,
+      "mean_agg_decode_tok_s": 264.7,
+      "mean_per_req_decode_tok_s": 71.9,
+      "stdev_per_req_decode_tok_s": 0.69,
+      "prompt_tokens_avg": 49.0,
+      "completion_tokens_avg": 256.0
+    },
+    {
+      "name": "c8_short",
+      "concurrency": 8,
+      "reasoning_effort": "low",
+      "repeats": [
+        {
+          "rep": 1,
+          "prompt_tokens_total": 392,
+          "completion_tokens_total": 2048,
+          "wall_s": 5.067,
+          "mean_ttft_ms": 505.7,
+          "agg_wall_tok_s": 404.17,
+          "agg_decode_tok_s": 439.67,
+          "mean_per_req_decode_tok_s": 58.74
+        },
+        {
+          "rep": 2,
+          "prompt_tokens_total": 392,
+          "completion_tokens_total": 2048,
+          "wall_s": 5.253,
+          "mean_ttft_ms": 542.4,
+          "agg_wall_tok_s": 389.87,
+          "agg_decode_tok_s": 433.15,
+          "mean_per_req_decode_tok_s": 56.84
+        },
+        {
+          "rep": 3,
+          "prompt_tokens_total": 392,
+          "completion_tokens_total": 2048,
+          "wall_s": 5.266,
+          "mean_ttft_ms": 608.9,
+          "agg_wall_tok_s": 388.9,
+          "agg_decode_tok_s": 437.54,
+          "mean_per_req_decode_tok_s": 56.88
+        }
+      ],
+      "mean_ttft_ms": 552.3,
+      "mean_agg_wall_tok_s": 394.3,
+      "stdev_agg_wall_tok_s": 8.55,
+      "mean_agg_decode_tok_s": 436.8,
+      "mean_per_req_decode_tok_s": 57.5,
+      "stdev_per_req_decode_tok_s": 1.09,
+      "prompt_tokens_avg": 49.0,
+      "completion_tokens_avg": 256.0
+    }
+  ]
+}

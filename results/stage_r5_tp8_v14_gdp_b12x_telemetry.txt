@@ -1,0 +1,40 @@
+=== TAG: stage_r5_tp8_v14_gdp_b12x ===
+timestamp_utc=2026-12-21T20:37:41Z
+host_kernel=7.0.0-1027-nvidia host_driver=580.196.07
+--- STARTUP ---
+(APIServer pid=1) INFO 12-21 20:26:54 [gdp.py:685] GDP decode: fused Triton kernel (VLLM_ML5_GDP_FUSED_DECODE=1).
+(APIServer pid=1) INFO 12-21 20:26:54 [gdp.py:689] GDP prefill: b12x SM12x CuTe-DSL kernel (VLLM_ML5_GDP_B12X_PREFILL=1).
+(Worker_TP0 pid=113) INFO 12-21 20:31:39 [model_runner.py:473] Model loading took 25.79 GiB memory and 244.004699 seconds
+(Worker_TP0 pid=113) INFO 12-21 20:32:35 [kernel_warmup.py:347] Warmed up MistralLarge5 sparse-MQA Triton split kernels.
+(Worker_TP0 pid=113) INFO 12-21 20:32:35 [kernel_warmup.py:407] Warmed up batch-sharded sampler Triton kernels.
+(Worker_TP0 pid=113) INFO 12-21 20:33:55 [model_runner.py:1296] Graph capturing finished in 49 secs, took 1.94 GiB
+(Worker_TP0 pid=113) INFO 12-21 20:33:55 [gpu_worker.py:1272] Free memory on device (98.99/123.18 GiB) on startup. Desired GPU memory utilization is (0.65, 80.07 GiB). Actual usage is 35.26 GiB for consumed memory (weights + non-torch), 1.46 GiB for peak activation, and 1.94 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=44302005863` (41.26 GiB) to fit into requested memory, or `--kv-cache-memory=64612014080` (60.17 GiB) to fully utilize gpu memory. Current kv cache memory in use is 43.34 GiB.
+(Worker_TP0 pid=113) INFO 12-21 20:33:56 [extensible_kv_cache.py:742] Memory after warmup: 61.21 GiB free, 0.01 GiB committed to the KV cache, 1.75 GiB kept for transient activations (1.46 GiB allocated at peak, 1.75 GiB of torch reservation growth); 19822 KV cache blocks (40.55 GiB) fit within the requested 80.07 GiB. Torch may reserve up to 48.12 GiB.
+(EngineCore pid=97) INFO 12-21 20:33:56 [kv_cache_utils.py:1200] GPU KV cache size: 4,723,173 tokens, Maximum concurrency for 1,048,576 tokens per request: 4.50x
+--- JIT_MONITOR_WARNINGS ---
+jit_warning_count=2
+pack_unpack_jit_count=0
+(Worker_TP0 pid=113) WARNING 12-21 20:35:06 [jit_monitor.py:143] Triton kernel JIT compilation during inference: _rejection_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(Worker_TP0 pid=113) WARNING 12-21 20:35:22 [jit_monitor.py:143] Triton kernel JIT compilation during inference: BuildPrefillChunkMetadataKernel.kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+--- SPEC_METRICS_TAIL ---
+(APIServer pid=1) INFO 12-21 20:36:45 [loggers.py:347] Engine 000: Avg prompt throughput: 29.9 tokens/s, Avg generation throughput: 123.2 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 8 reqs, GPU KV cache usage: 0.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-21 20:36:45 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.45, Accepted throughput: 73.30 tokens/s, Drafted throughput: 157.00 tokens/s, Accepted: 733 tokens, Drafted: 1570 tokens, Verified: 1570 tokens, Per-position acceptance rate: 0.713, 0.436, 0.295, 0.008, Avg Draft acceptance rate: 46.7%
+(APIServer pid=1) INFO 12-21 20:36:55 [loggers.py:347] Engine 000: Avg prompt throughput: 22.5 tokens/s, Avg generation throughput: 124.5 tokens/s, Running: 0 reqs, Waiting: 0 reqs, Finished: 5 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-21 20:36:55 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.52, Accepted throughput: 75.10 tokens/s, Drafted throughput: 147.90 tokens/s, Accepted: 751 tokens, Drafted: 1479 tokens, Verified: 1479 tokens, Per-position acceptance rate: 0.732, 0.505, 0.286, 0.000, Avg Draft acceptance rate: 50.8%
+(APIServer pid=1) INFO 12-21 20:37:05 [loggers.py:347] Engine 000: Avg prompt throughput: 734.1 tokens/s, Avg generation throughput: 25.6 tokens/s, Running: 1 reqs, Waiting: 0 reqs, Finished: 1 reqs, GPU KV cache usage: 0.3%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-21 20:37:05 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.82, Accepted throughput: 16.60 tokens/s, Drafted throughput: 27.30 tokens/s, Accepted: 166 tokens, Drafted: 273 tokens, Verified: 273 tokens, Per-position acceptance rate: 0.813, 0.626, 0.385, 0.000, Avg Draft acceptance rate: 60.8%
+(APIServer pid=1) INFO 12-21 20:37:15 [loggers.py:347] Engine 000: Avg prompt throughput: 1487.9 tokens/s, Avg generation throughput: 122.3 tokens/s, Running: 4 reqs, Waiting: 0 reqs, Finished: 2 reqs, GPU KV cache usage: 0.5%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-21 20:37:15 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.81, Accepted throughput: 78.70 tokens/s, Drafted throughput: 155.89 tokens/s, Accepted: 787 tokens, Drafted: 1559 tokens, Verified: 1559 tokens, Per-position acceptance rate: 0.793, 0.543, 0.356, 0.117, Avg Draft acceptance rate: 50.5%
+(APIServer pid=1) INFO 12-21 20:37:25 [loggers.py:347] Engine 000: Avg prompt throughput: 49.0 tokens/s, Avg generation throughput: 236.7 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 12 reqs, GPU KV cache usage: 0.9%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-21 20:37:25 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.48, Accepted throughput: 140.89 tokens/s, Drafted throughput: 380.08 tokens/s, Accepted: 1409 tokens, Drafted: 3801 tokens, Verified: 3801 tokens, Per-position acceptance rate: 0.687, 0.410, 0.244, 0.134, Avg Draft acceptance rate: 37.1%
+(APIServer pid=1) INFO 12-21 20:37:35 [loggers.py:347] Engine 000: Avg prompt throughput: 68.6 tokens/s, Avg generation throughput: 391.3 tokens/s, Running: 8 reqs, Waiting: 0 reqs, Finished: 8 reqs, GPU KV cache usage: 1.1%, Prefix cache hit rate: 0.0%
+(APIServer pid=1) INFO 12-21 20:37:35 [metrics.py:136] SpecDecoding metrics: Mean acceptance length: 2.50, Accepted throughput: 234.17 tokens/s, Drafted throughput: 470.74 tokens/s, Accepted: 2342 tokens, Drafted: 4708 tokens, Verified: 4708 tokens, Per-position acceptance rate: 0.737, 0.468, 0.292, 0.001, Avg Draft acceptance rate: 49.7%
+--- MEM_PER_RANK ---
+rank0 rank0: used=101Gi free=7.6Gi avail=21Gi
+rank1 rank1: used=99Gi free=1.1Gi avail=23Gi
+rank2 rank2: used=99Gi free=1.3Gi avail=20Gi
+rank3 rank3: used=99Gi free=2.6Gi avail=23Gi
+rank4 rank4: used=99Gi free=1.6Gi avail=22Gi
+rank5 rank5: used=99Gi free=1.2Gi avail=23Gi
+rank6 rank6: used=99Gi free=1.5Gi avail=23Gi
+rank7 rank7: used=99Gi free=1.7Gi avail=23Gi

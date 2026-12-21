@@ -1,0 +1,685 @@
+diff --git a/vllm/utils/b12x.py b/vllm/utils/b12x.py
+--- a/vllm/utils/b12x.py
++++ b/vllm/utils/b12x.py
+@@ -68,6 +68,20 @@
+     return _get_submodule("b12x._lib.intrinsics")
+ 
+ 
++def b12x_swizzle_block_scale(scale: torch.Tensor) -> torch.Tensor:
++    """Swizzle block scales into b12x's kernel layout. Newer b12x keeps the
++    Torch helpers in `_lib.intrinsics.reference` and no longer re-exports them
++    from `_lib.intrinsics`."""
++    intrinsics = get_b12x_intrinsics()
++    assert intrinsics is not None
++    swizzle = getattr(intrinsics, "swizzle_block_scale", None)
++    if swizzle is None:
++        swizzle = importlib.import_module(
++            "b12x._lib.intrinsics.reference"
++        ).swizzle_block_scale
++    return swizzle(scale)
++
++
+ def get_b12x_mxfp8_linear() -> ModuleType | None:
+     return _get_submodule("b12x.gemm.mxfp8_linear")
+ 
+diff --git a/vllm/model_executor/kernels/linear/mxfp4/b12x.py b/vllm/model_executor/kernels/linear/mxfp4/b12x.py
+--- a/vllm/model_executor/kernels/linear/mxfp4/b12x.py
++++ b/vllm/model_executor/kernels/linear/mxfp4/b12x.py
+@@ -15,6 +15,7 @@
+     get_b12x_blockscaled as _import_b12x_blockscaled,
+ )
+ from vllm.utils.b12x import get_b12x_intrinsics as _import_b12x_intrinsics
++from vllm.utils.b12x import b12x_swizzle_block_scale
+ 
+ from .base import MxFp4LinearKernel, MxFp4LinearLayerConfig
+ 
+@@ -72,12 +73,10 @@
+         return True, None
+ 
+     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+-        intrinsics = _import_b12x_intrinsics()
+-        assert intrinsics is not None
+         replace_parameter(
+             layer,
+             "weight_scale",
+-            intrinsics.swizzle_block_scale(layer.weight_scale.data),
++            b12x_swizzle_block_scale(layer.weight_scale.data),
+         )
+         layer.b12x_warmup_provider = self
+ 
+diff --git a/vllm/model_executor/kernels/linear/nvfp4/b12x.py b/vllm/model_executor/kernels/linear/nvfp4/b12x.py
+--- a/vllm/model_executor/kernels/linear/nvfp4/b12x.py
++++ b/vllm/model_executor/kernels/linear/nvfp4/b12x.py
+@@ -19,6 +19,7 @@
+     get_b12x_blockscaled as _import_b12x_blockscaled,
+ )
+ from vllm.utils.b12x import get_b12x_intrinsics as _import_b12x_intrinsics
++from vllm.utils.b12x import b12x_swizzle_block_scale
+ 
+ from .base import NvFp4LinearKernel, NvFp4LinearLayerConfig
+ 
+@@ -80,12 +81,10 @@
+         return True, None
+ 
+     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+-        intrinsics = _import_b12x_intrinsics()
+-        assert intrinsics is not None
+         replace_parameter(
+             layer,
+             "weight_scale",
+-            intrinsics.swizzle_block_scale(layer.weight_scale.data),
++            b12x_swizzle_block_scale(layer.weight_scale.data),
+         )
+         layer.b12x_warmup_provider = self
+ 
+diff --git a/vllm/model_executor/layers/quantization/online/nvfp4.py b/vllm/model_executor/layers/quantization/online/nvfp4.py
+--- a/vllm/model_executor/layers/quantization/online/nvfp4.py
++++ b/vllm/model_executor/layers/quantization/online/nvfp4.py
+@@ -389,14 +389,12 @@
+         ):
+             from vllm.model_executor.kernels.linear.nvfp4.b12x import (
+                 B12xNvFp4LinearKernel,
+-                _import_b12x_intrinsics,
+             )
++            from vllm.utils.b12x import b12x_swizzle_block_scale
+ 
+             if B12xNvFp4LinearKernel.is_supported()[0]:
+-                intrinsics = _import_b12x_intrinsics()
+-                assert intrinsics is not None
+                 layer.b12x_weight = packed.clone()
+-                layer.b12x_weight_scale = intrinsics.swizzle_block_scale(scales.clone())
++                layer.b12x_weight_scale = b12x_swizzle_block_scale(scales.clone())
+                 layer.b12x_w_gscale = global_scale.float().reshape(1)
+                 layer._b12x_prefill_m = b12x_thresh
+                 layer._b12x_out_features = int(weight.shape[0])
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/gdp.py b/vllm/models/mistral/mistral_large5/nvidia/gdp.py
+--- a/vllm/models/mistral/mistral_large5/nvidia/gdp.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/gdp.py
+@@ -669,6 +669,164 @@
+     return shapes
+ 
+ 
++# LAB: VLLM_ML5_GDP_FUSED_DECODE=1 runs the decode and speculative-verify windows
++# that Cake does not take in one Triton kernel, which computes the gates itself and
++# keeps the state in fp32 registers across the Householder steps and the window
++# (mistral/Mistral5-NemoChonk-Preview pull request 15). Unset, they take the gates
++# and FLA's recurrent kernel as before, and the kernel's module is not imported.
++import os  # noqa: E402
++
++_GDP_FUSED_DECODE = os.environ.get("VLLM_ML5_GDP_FUSED_DECODE", "0") == "1"
++if _GDP_FUSED_DECODE:
++    from vllm.models.mistral.mistral_large5.nvidia.gdp_decode_triton import (
++        fused_recurrent_gdp_decode,
++    )
++
++    logger.info("GDP decode: fused Triton kernel (VLLM_ML5_GDP_FUSED_DECODE=1).")
++
++_GDP_B12X_PREFILL = os.environ.get("VLLM_ML5_GDP_B12X_PREFILL", "0") == "1"
++if _GDP_B12X_PREFILL:
++    logger.info("GDP prefill: b12x SM12x CuTe-DSL kernel (VLLM_ML5_GDP_B12X_PREFILL=1).")
++
++_B12X_GDP_PREFILL_CACHE: dict[tuple, tuple] = {}
++
++
++def _run_b12x_gdp_prefill(
++    q: torch.Tensor,
++    k: torch.Tensor,
++    v: torch.Tensor,
++    decay: torch.Tensor,
++    beta_logits: torch.Tensor,
++    a_log: torch.Tensor,
++    dt_bias: torch.Tensor,
++    decay_lower_bound: float | None,
++    ssm_state: torch.Tensor,
++    prefill_indices: torch.Tensor,
++    prefill_has_state: torch.Tensor,
++    prefill_starts: torch.Tensor,
++    output: torch.Tensor,
++) -> None:
++    from b12x.preparation import PreparationSession
++    from b12x.preparation.types import PreparedCall
++    from b12x.sequence import gdp_prefill
++
++    q_c = q.contiguous()
++    k_c = k.contiguous()
++    v_c = v.contiguous()
++    a_c = decay.contiguous()
++    b_c = beta_logits.contiguous()
++    cu_seqlens = prefill_starts.to(torch.int32).contiguous()
++    final_idx = prefill_indices.to(torch.int32).contiguous()
++    null_slot = int(NULL_BLOCK_ID)
++    init_idx = torch.where(
++        prefill_has_state, final_idx, torch.full_like(final_idx, null_slot)
++    ).contiguous()
++    num_tokens_i = int(q_c.shape[0])
++    num_seqs_i = int(cu_seqlens.numel()) - 1
++    device = q_c.device
++    num_seqs_t = torch.tensor([num_seqs_i], dtype=torch.int32, device=device)
++    num_tokens_t = torch.tensor([num_tokens_i], dtype=torch.int32, device=device)
++    out_c = output if output.is_contiguous() else output.contiguous()
++
++    max_tokens = max(16384, num_tokens_i)
++    max_seqs = max(64, num_seqs_i)
++    heads = int(v_c.shape[1])
++    num_householder = int(v_c.shape[2])
++    max_slots = int(ssm_state.shape[0])
++    inv = gdp_prefill.invocation_from_tensors(
++        a=a_c,
++        b=b_c,
++        initial_state_indices=init_idx,
++        A_log=a_log,
++        dt_bias=dt_bias,
++    )
++    key = (
++        device,
++        heads,
++        num_householder,
++        max_slots,
++        max_tokens,
++        max_seqs,
++        inv,
++    )
++    cached = _B12X_GDP_PREFILL_CACHE.get(key)
++    if cached is None:
++        caps = gdp_prefill.Caps(
++            device=device,
++            max_tokens=max_tokens,
++            max_seqs=max_seqs,
++            max_state_slots=max_slots,
++            heads=heads,
++            num_householder=num_householder,
++            qk_l2norm=True,
++            fused_gate=True,
++            checkpoint_export=False,
++            null_state_index=null_slot,
++        )
++        decl = gdp_prefill.plan(caps, invocation=inv)
++        scratch_box: list[torch.Tensor] = []
++
++        def prepare_call(prepared_state):
++            (spec,) = prepared_state.layout.scratch_specs()
++            sc = torch.empty(spec.shape, dtype=spec.dtype, device=spec.device)
++            scratch_box.append(sc)
++            binding = prepared_state.bind(
++                scratch=sc,
++                q=q_c,
++                k=k_c,
++                v=v_c,
++                a=a_c,
++                b=b_c,
++                A_log=a_log,
++                dt_bias=dt_bias,
++                recurrent_state=ssm_state,
++                cu_seqlens=cu_seqlens,
++                initial_state_indices=init_idx,
++                final_state_indices=final_idx,
++                num_seqs=num_seqs_t,
++                num_tokens=num_tokens_t,
++                output=out_c,
++            )
++            return PreparedCall(run=lambda: prepared_state.run(binding))
++
++        with PreparationSession(
++            device=device, autotune=False, compile_workers=0
++        ) as session:
++            guard = session.prepare(
++                (decl.request(name="ml5_gdp_prefill", prepare_call=prepare_call),)
++            )
++        cached = (decl, scratch_box[0], guard)
++        _B12X_GDP_PREFILL_CACHE[key] = cached
++
++    decl, scratch, _guard = cached
++    binding = gdp_prefill.bind(
++        decl,
++        scratch=scratch,
++        q=q_c,
++        k=k_c,
++        v=v_c,
++        a=a_c,
++        b=b_c,
++        A_log=a_log,
++        dt_bias=dt_bias,
++        recurrent_state=ssm_state,
++        cu_seqlens=cu_seqlens,
++        initial_state_indices=init_idx,
++        final_state_indices=final_idx,
++        num_seqs=num_seqs_t,
++        num_tokens=num_tokens_t,
++        output=out_c,
++    )
++    gdp_prefill.run(
++        binding,
++        decay_lower_bound=decay_lower_bound,
++        max_live_tokens=num_tokens_i,
++        max_live_seqs=num_seqs_i,
++    )
++    if out_c is not output:
++        output.copy_(out_c)
++
++
+ def compute_log_decay(
+     a_log: torch.Tensor,
+     decay: torch.Tensor,
+@@ -1389,6 +1547,24 @@
+                 window_slots,
+             )
+             return
++        if _GDP_FUSED_DECODE:
++            fused_recurrent_gdp_decode(
++                q=q,
++                k=k,
++                v=v,
++                ssm_state=ssm_state,
++                state_indices=state_indices,
++                query_start_loc=query_start_loc,
++                num_accepted_tokens=num_accepted_tokens,
++                decay=decay,
++                beta_logits=beta_logits,
++                a_log=self.A_log,
++                dt_bias=self.dt_bias,
++                decay_lower_bound=self.decay_lower_bound,
++                out=output,
++                use_qk_l2norm_in_kernel=True,
++            )
++            return
+         g, beta = self._gates(decay, beta_logits)
+         output.copy_(
+             gated_delta_net_decode(
+@@ -1516,6 +1692,23 @@
+                         ),
+                     )
+                 return
++            if _GDP_B12X_PREFILL:
++                _run_b12x_gdp_prefill(
++                    q[num_decode_tokens:],
++                    k[num_decode_tokens:],
++                    v[num_decode_tokens:],
++                    decay[num_decode_tokens:],
++                    beta_logits[num_decode_tokens:],
++                    self.A_log,
++                    self.dt_bias,
++                    self.decay_lower_bound,
++                    ssm_state,
++                    prefill_indices,
++                    prefill_has_state,
++                    prefill_starts,
++                    output[num_decode_tokens:],
++                )
++                return
+             initial_state = ssm_state[prefill_indices]
+             initial_state[~prefill_has_state] = 0
+             g, beta = self._gates(
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/gdp_decode_triton.py b/vllm/models/mistral/mistral_large5/nvidia/gdp_decode_triton.py
+new file mode 100644
+--- /dev/null
++++ b/vllm/models/mistral/mistral_large5/nvidia/gdp_decode_triton.py
+@@ -0,0 +1,369 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Fused Triton decode/verify kernel for Gated DeltaProduct (GDP)."""
++
++from __future__ import annotations
++
++import functools
++import math
++import os
++
++import torch
++
++from vllm.triton_utils import tl, triton
++
++# LAB: tile sweep without a rebuild. VLLM_ML5_GDP_FUSED_DECODE_BV=8|16|32|64 forces
++# the value tile for every batch (warps 1, 1, 2, 4). VLLM_ML5_GDP_FUSED_DECODE_SM_COUNT
++# keeps the batch-dependent choice below but with this SM count in place of the
++# device's. Unset, both keep the choice of the pull request.
++_BV_WARPS = {8: 1, 16: 1, 32: 2, 64: 4}
++_BV_OVERRIDE = int(os.environ.get("VLLM_ML5_GDP_FUSED_DECODE_BV", "") or 0)
++if _BV_OVERRIDE and _BV_OVERRIDE not in _BV_WARPS:
++    raise ValueError(
++        f"VLLM_ML5_GDP_FUSED_DECODE_BV must be one of {sorted(_BV_WARPS)}, "
++        f"got {_BV_OVERRIDE}"
++    )
++_SM_COUNT_OVERRIDE = int(os.environ.get("VLLM_ML5_GDP_FUSED_DECODE_SM_COUNT", "") or 0)
++
++
++@functools.lru_cache(maxsize=8)
++def _device_sm_count(device_index: int) -> int:
++    """Cache SM count per CUDA device to avoid property lookups in hot paths."""
++    if not torch.cuda.is_available():
++        return 0
++    return int(torch.cuda.get_device_properties(device_index).multi_processor_count)
++
++
++def _select_gdp_decode_config(
++    v_dim: int,
++    num_seqs: int,
++    hv: int,
++    sm_count: int = 0,
++) -> tuple[int, int, int]:
++    """Select (BV, num_warps, num_stages) without runtime autotune state copies."""
++    if v_dim < 16:
++        return 16, 1, 2
++    if num_seqs * hv > 256 and v_dim >= 32:
++        return 32, 2, 2
++    # On high-SM GPUs (e.g. SM80/SM90/SM100/SM120), BV=16 can leave SMs idle at
++    # small decode batch sizes; BV=8 doubles block count and shrinks state regs.
++    if (
++        sm_count > 0
++        and v_dim >= 64
++        and v_dim % 8 == 0
++        and num_seqs * hv * (v_dim // 16) < sm_count
++    ):
++        return 8, 1, 2
++    return 16, 1, 2
++
++
++@triton.heuristics(
++    {
++        "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
++        "IS_SPEC_DECODING": lambda args: args["num_accepted_tokens"] is not None,
++    }
++)
++@triton.jit(do_not_specialize=["N", "T_max", "decay_lower_bound", "scale"])
++def fused_recurrent_gdp_decode_kernel(
++    q,
++    k,
++    v,
++    decay_or_g,
++    beta_or_logits,
++    a_log,
++    dt_bias,
++    o,
++    ssm_state,
++    cu_seqlens,
++    ssm_state_indices,
++    num_accepted_tokens,
++    scale,
++    decay_lower_bound,
++    N: tl.int64,
++    T_max: tl.int64,
++    stride_q_tok: tl.int64,
++    stride_q_h: tl.int64,
++    stride_k_tok: tl.int64,
++    stride_k_h: tl.int64,
++    stride_k_u: tl.int64,
++    stride_v_tok: tl.int64,
++    stride_v_hv: tl.int64,
++    stride_v_u: tl.int64,
++    stride_g_tok: tl.int64,
++    stride_g_hv: tl.int64,
++    stride_b_tok: tl.int64,
++    stride_b_hv: tl.int64,
++    stride_b_u: tl.int64,
++    stride_o_tok: tl.int64,
++    stride_o_hv: tl.int64,
++    stride_state_slot: tl.int64,
++    stride_state_hv: tl.int64,
++    stride_state_v: tl.int64,
++    stride_si_seq: tl.int64,
++    stride_si_tok: tl.int64,
++    H: tl.constexpr,
++    HV: tl.constexpr,
++    K: tl.constexpr,
++    V: tl.constexpr,
++    BK: tl.constexpr,
++    BV: tl.constexpr,
++    NUM_HOUSEHOLDER: tl.constexpr,
++    FUSE_GATES: tl.constexpr,
++    HAS_DECAY_LOWER_BOUND: tl.constexpr,
++    USE_QK_L2NORM_IN_KERNEL: tl.constexpr,
++    IS_VARLEN: tl.constexpr,
++    IS_SPEC_DECODING: tl.constexpr,
++) -> None:
++    i_v = tl.program_id(0).to(tl.int64)
++    i_nh = tl.program_id(1).to(tl.int64)
++    i_n = i_nh // HV
++    i_hv = i_nh % HV
++    i_h = i_hv // (HV // H)
++
++    if IS_VARLEN:
++        bos = tl.load(cu_seqlens + i_n).to(tl.int64)
++        eos = tl.load(cu_seqlens + i_n + 1).to(tl.int64)
++        seq_len = eos - bos
++    else:
++        bos = i_n * T_max
++        seq_len = T_max
++
++    if seq_len <= 0:
++        return
++
++    i_read = (
++        (tl.load(num_accepted_tokens + i_n).to(tl.int64) - 1) if IS_SPEC_DECODING else 0
++    )
++    if i_read < 0:
++        return
++    init_slot = tl.load(
++        ssm_state_indices + i_n * stride_si_seq + i_read * stride_si_tok
++    ).to(tl.int64)
++    if init_slot <= 0:
++        return
++
++    o_k = tl.arange(0, BK)
++    o_v = i_v * BV + tl.arange(0, BV)
++    mask_k = o_k < K
++    mask_v = o_v < V
++    mask_h = mask_v[:, None] & mask_k[None, :]
++
++    state_base = (
++        ssm_state
++        + i_hv * stride_state_hv
++        + o_v[:, None] * stride_state_v
++        + o_k[None, :]
++    )
++    b_h = tl.load(
++        state_base + init_slot * stride_state_slot, mask=mask_h, other=0.0
++    ).to(tl.float32)
++
++    if FUSE_GATES:
++        a_exp = tl.exp(tl.load(a_log + i_hv).to(tl.float32))
++        dt_b = tl.load(dt_bias + i_hv).to(tl.float32)
++
++    for i_t in range(0, seq_len):
++        tok = bos + i_t
++
++        if FUSE_GATES:
++            raw_dec = tl.load(decay_or_g + tok * stride_g_tok + i_hv * stride_g_hv).to(
++                tl.float32
++            )
++            x = raw_dec + dt_b
++            softplus = tl.where(x <= 20.0, tl.log(1.0 + tl.exp(x)), x)
++            log_decay = -a_exp * softplus
++            if HAS_DECAY_LOWER_BOUND:
++                log_decay = tl.maximum(log_decay, decay_lower_bound)
++        else:
++            log_decay = tl.load(
++                decay_or_g + tok * stride_g_tok + i_hv * stride_g_hv
++            ).to(tl.float32)
++        b_h *= tl.exp(log_decay)
++
++        k_tok_base = k + tok * stride_k_tok + i_h * stride_k_h + o_k
++        v_tok_base = v + tok * stride_v_tok + i_hv * stride_v_hv + o_v
++        b_tok_base = beta_or_logits + tok * stride_b_tok + i_hv * stride_b_hv
++        for u in tl.static_range(NUM_HOUSEHOLDER):
++            b_k = tl.load(k_tok_base + u * stride_k_u, mask=mask_k, other=0.0).to(
++                tl.float32
++            )
++            if USE_QK_L2NORM_IN_KERNEL:
++                b_k = b_k / tl.sqrt(tl.sum(b_k * b_k) + 1e-6)
++            b_v = tl.load(v_tok_base + u * stride_v_u, mask=mask_v, other=0.0).to(
++                tl.float32
++            )
++            b_beta = tl.load(b_tok_base + u * stride_b_u).to(tl.float32)
++            if FUSE_GATES:
++                b_beta = tl.sigmoid(b_beta)
++            b_delta = (b_v - tl.sum(b_h * b_k[None, :], axis=1)) * b_beta
++            b_h += b_delta[:, None] * b_k[None, :]
++
++        b_q = tl.load(
++            q + tok * stride_q_tok + i_h * stride_q_h + o_k, mask=mask_k, other=0.0
++        ).to(tl.float32)
++        if USE_QK_L2NORM_IN_KERNEL:
++            b_q = b_q / tl.sqrt(tl.sum(b_q * b_q) + 1e-6)
++        b_q *= scale
++        b_o = tl.sum(b_h * b_q[None, :], axis=1)
++        tl.store(
++            o + tok * stride_o_tok + i_hv * stride_o_hv + o_v,
++            b_o.to(o.dtype.element_ty),
++            mask=mask_v,
++        )
++
++        dst_slot = tl.load(
++            ssm_state_indices + i_n * stride_si_seq + i_t * stride_si_tok
++        ).to(tl.int64)
++        if dst_slot > 0:
++            tl.store(
++                state_base + dst_slot * stride_state_slot,
++                b_h.to(ssm_state.dtype.element_ty),
++                mask=mask_h,
++            )
++
++
++def fused_recurrent_gdp_decode(
++    q: torch.Tensor,
++    k: torch.Tensor,
++    v: torch.Tensor,
++    ssm_state: torch.Tensor,
++    state_indices: torch.Tensor,
++    query_start_loc: torch.Tensor | None = None,
++    num_accepted_tokens: torch.Tensor | None = None,
++    *,
++    g: torch.Tensor | None = None,
++    beta: torch.Tensor | None = None,
++    decay: torch.Tensor | None = None,
++    beta_logits: torch.Tensor | None = None,
++    a_log: torch.Tensor | None = None,
++    dt_bias: torch.Tensor | None = None,
++    decay_lower_bound: float | None = None,
++    out: torch.Tensor | None = None,
++    scale: float | None = None,
++    use_qk_l2norm_in_kernel: bool = True,
++) -> torch.Tensor:
++    """Run Gated DeltaProduct decode in-register across Householder steps."""
++    fuse_gates = decay is not None
++    if fuse_gates:
++        assert (
++            g is None
++            and beta is None
++            and beta_logits is not None
++            and a_log is not None
++            and dt_bias is not None
++        ), "Fused gate mode requires decay, beta_logits, a_log, and dt_bias"
++        decay_or_g = decay
++        beta_or_logits = beta_logits
++    else:
++        assert (
++            g is not None and beta is not None and decay is None and beta_logits is None
++        ), "Pass either (g, beta) or (decay, beta_logits, a_log, dt_bias)"
++        decay_or_g = g
++        beta_or_logits = beta
++        a_log = q
++        dt_bias = q
++
++    assert q.ndim == 3 and k.ndim == 4 and v.ndim == 4
++    total_tokens, h_qk, k_dim = q.shape
++    num_householder = k.shape[2]
++    hv = v.shape[1]
++    v_dim = v.shape[3]
++    assert k.shape == (total_tokens, h_qk, num_householder, k_dim)
++    assert v.shape == (total_tokens, hv, num_householder, v_dim)
++    assert hv % h_qk == 0
++    assert ssm_state.ndim == 4 and ssm_state.shape[1:] == (hv, v_dim, k_dim)
++    assert (
++        ssm_state.stride(-1) == 1
++        and q.stride(-1) == 1
++        and k.stride(-1) == 1
++        and v.stride(-1) == 1
++    )
++
++    if out is None:
++        out = torch.empty((total_tokens, hv, v_dim), dtype=q.dtype, device=q.device)
++    else:
++        assert out.shape == (total_tokens, hv, v_dim) and out.stride(-1) == 1
++
++    if total_tokens == 0:
++        return out
++
++    if state_indices.ndim == 1:
++        num_seqs = state_indices.shape[0]
++        stride_si_seq, stride_si_tok = state_indices.stride(0), 1
++    else:
++        num_seqs = state_indices.shape[0]
++        stride_si_seq, stride_si_tok = state_indices.stride()
++
++    if query_start_loc is None:
++        assert total_tokens % num_seqs == 0
++        t_max = total_tokens // num_seqs
++    else:
++        assert query_start_loc.shape[0] == num_seqs + 1
++        t_max = total_tokens
++
++    bk = triton.next_power_of_2(k_dim)
++    assert bk <= 256, f"Expected k_dim <= 256, got {k_dim}"
++    if scale is None:
++        scale = 1.0 / math.sqrt(k_dim)
++
++    has_lb = fuse_gates and (decay_lower_bound is not None)
++    lb_val = float(decay_lower_bound) if has_lb else 0.0
++
++    sm_count = _SM_COUNT_OVERRIDE or (
++        _device_sm_count(q.device.index or 0) if q.is_cuda else 0
++    )
++    bv, num_warps, num_stages = _select_gdp_decode_config(v_dim, num_seqs, hv, sm_count)
++    if _BV_OVERRIDE:
++        bv, num_warps = _BV_OVERRIDE, _BV_WARPS[_BV_OVERRIDE]
++    grid = (triton.cdiv(v_dim, bv), num_seqs * hv)
++    fused_recurrent_gdp_decode_kernel[grid](
++        q=q,
++        k=k,
++        v=v,
++        decay_or_g=decay_or_g,
++        beta_or_logits=beta_or_logits,
++        a_log=a_log,
++        dt_bias=dt_bias,
++        o=out,
++        ssm_state=ssm_state,
++        cu_seqlens=query_start_loc,
++        ssm_state_indices=state_indices,
++        num_accepted_tokens=num_accepted_tokens,
++        scale=scale,
++        decay_lower_bound=lb_val,
++        N=num_seqs,
++        T_max=t_max,
++        stride_q_tok=q.stride(0),
++        stride_q_h=q.stride(1),
++        stride_k_tok=k.stride(0),
++        stride_k_h=k.stride(1),
++        stride_k_u=k.stride(2),
++        stride_v_tok=v.stride(0),
++        stride_v_hv=v.stride(1),
++        stride_v_u=v.stride(2),
++        stride_g_tok=decay_or_g.stride(0),
++        stride_g_hv=decay_or_g.stride(1),
++        stride_b_tok=beta_or_logits.stride(0),
++        stride_b_hv=beta_or_logits.stride(1),
++        stride_b_u=beta_or_logits.stride(2),
++        stride_o_tok=out.stride(0),
++        stride_o_hv=out.stride(1),
++        stride_state_slot=ssm_state.stride(0),
++        stride_state_hv=ssm_state.stride(1),
++        stride_state_v=ssm_state.stride(2),
++        stride_si_seq=stride_si_seq,
++        stride_si_tok=stride_si_tok,
++        H=h_qk,
++        HV=hv,
++        K=k_dim,
++        V=v_dim,
++        BK=bk,
++        BV=bv,
++        NUM_HOUSEHOLDER=num_householder,
++        FUSE_GATES=fuse_gates,
++        HAS_DECAY_LOWER_BOUND=has_lb,
++        USE_QK_L2NORM_IN_KERNEL=use_qk_l2norm_in_kernel,
++        num_warps=num_warps,
++        num_stages=num_stages,
++    )
++    return out

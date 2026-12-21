@@ -20,3 +20,8 @@ Third-party attributions and upstream work:
    SparkNet one-shot RoCE collectives runtime (patches/sparknet/0001-0002),
    one-shot collective integration (patches/vllm/0001), and _fill_defaults_one_read
    (patches/vllm/0003).
+
+Additional third-party components and adaptations (Apache License 2.0):
+- `patches/vllm/0022-fla-layernorm-guard-no-contig-and-pdl.patch`: adapted from vllm-project/vllm PR #76495.
+- `patches/vllm/0023-ml5-gdp-fused-decode-and-b12x-prefill.patch` and `patches/b12x/`: adapted from mistral/Mistral5-NemoChonk-Preview PR #15, FlashInfer PR #11043, and getrefined/nemochonk-flash-4x-dgx-spark.
+- `b12x` runtime upgrade: local-inference-lab/flashinfer commit 84fa0d61 (Apache-2.0, BSD-3-Clause, MIT).

@@ -1,0 +1,17 @@
+--- a/flashinfer/experimental/b12x/gemm/blockscaled/_linear.py
++++ b/flashinfer/experimental/b12x/gemm/blockscaled/_linear.py
+@@ -1184,10 +1184,12 @@
+ 
+             if _overlap(out, bias):
+                 raise ValueError("out must not overlap bias")
++        # An exact-M composite plan (plan_regimes) has child plans and no query of
++        # its own; it is only built for plain linears.
++        plan_query = getattr(plan, "query", None)
+         source_width = rhs.in_features * (
+             2
+-            if plan is not None
+-            and getattr(plan.query, "source_activation", "identity") == "swiglu_bf16"
++            if getattr(plan_query, "source_activation", "identity") == "swiglu_bf16"
+             else 1
+         )
+         if lhs.shape[-1] != source_width:

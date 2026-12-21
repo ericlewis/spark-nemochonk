@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 3.472,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 615,
+      "completion_tokens": 577,
+      "completion_tokens_details": {
+        "reasoning_tokens": 471
+      }
+    },
+    "reasoning_len": 1119,
+    "content": "Using modular arithmetic modulo \\(97\\):\n\n1. \\(17^2 = 289 \\equiv 289 - 2(97) = 95 \\equiv -2 \\pmod{97}\\).\n2. \\(17^4 = (17^2)^2 \\equiv (-2)^2 = 4 \\pmod{97}\\).\n3. \\(17^5 = 17^4 \\cdot 17 \\equiv 4 \\cdot 17 = 68 \\pmod{97}\\).\n\n**68**",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 14.194,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 2202,
+      "completion_tokens": 2124,
+      "completion_tokens_details": {
+        "reasoning_tokens": 1947
+      }
+    },
+    "reasoning_len": 8420,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "class LRUCache:\n    def __init__(self, capacity: int) -> None:\n        from collections import OrderedDict\n\n        self._capacity = capacity\n        self._cache = OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key not in self._cache:\n            return -1\n\n        self._cache.move_to_end(key)\n        return self._cache[key]\n\n    def put(self, key: int, value: int) -> None:\n        if key in self._cache:\n            self._cache[key] = value\n            self._cache.move_to_end(key)\n            return\n\n        if self._capacity <= 0:\n            return\n\n        self._cache[key] = value\n        if len(self._cache) > self._capacity:\n            self._cache.popitem(last=False)\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 4.39,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 184,
+      "completion_tokens": 81,
+      "completion_tokens_details": {
+        "reasoning_tokens": 48
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "rRovQmjVQ",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}
