@@ -7,7 +7,10 @@ show_usage() {
   cat <<'EOF'
 Usage: ./scripts/launch_tp2.sh [--preset <name>] [options]
 
-Presets (2x 128 GB DGX Sparks, online 3-bit uint3_g64_h64 MoE, zero offline calibration):
+Presets (2x 128 GB DGX Sparks, online 3-bit MoE, zero offline calibration):
+  champion   Daily driver (alias: q2) — fast-v14, int3_g64_h64, pad_n=128, gdp-fused-decode,
+             3/4/3 dynamic spec, gated lenient 0.8, batch-sharded draft, GMU=0.85
+             (Stage Q2: 49/50 GSM8K, 17/17 func, 53.8-60.3 c1, 126.9 c4, 205.3 c8, 665k KV at 262k ctx)
   lossless   Full top_k=10 routing, exact delta=0.0, MTP=3 (Stage Q1: 49/50 GSM8K, 17/17 func,
              38.0-52.5 c1, 79.2-94.1 c4, 137.5 c8, 495k KV at 262k ctx)
   smart      Balanced dynamic-spec preset (3/4/3, top_k=8, gated lenient 0.6, 3-bit MoE)
@@ -19,7 +22,7 @@ Common options:
   --image <tag>             Docker image (default: nemochonk-vllm:fast-v14)
   --max-model-len <N>       Context length (default: 262144)
   --gmu, --gpu-memory-utilization <f>  GPU memory utilization (default: 0.82)
-  --moe-3bit <fmt>          Online Humming 3-bit MoE (default via presets: uint3_g64_h64)
+  --moe-3bit <fmt>          Online Humming 3-bit MoE (champion: int3_g64_h64; others: uint3_g64_h64)
   --no-sparknet             Disable SparkNet 1-shot RoCE collectives (use NCCL)
   --model-dir <path>        Override snapshot path inside container
 EOF
@@ -155,6 +158,16 @@ while [[ $# -gt 0 ]]; do
     --gmu) GPU_MEM_UTIL="$2"; shift 2 ;;
     --preset)
       case "$2" in
+        champion|q2)
+          SM121_BF16=1; SM121_WIDERES=1; SM121_PDL=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
+          SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""
+          FP8_INDEXER=1; FP8_GATE=1
+          MTP_DRAFT_BITS=3; MTP_DEPTH=4; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
+          DYNAMIC_SPEC="[[1, 1, 3], [2, 4, 4], [5, 32, 3]]"
+          MOE_TOPK=6; MOE_MIN_P="0.15"; MOE_MIN_K=3; LENIENT_DELTA="0.8"; LENIENT_GATED=1
+          MOE_3BIT="int3_g64_h64"; HUMMING_PAD_N=128; MXFP8_PREFILL_M=0; B12X_PREFILL_M=0; GPU_MEM_UTIL="0.85"
+          BATCH_SHARDED=1; BATCH_SHARDED_DRAFT=1; GDP_FUSED_DECODE=1
+          ;;
         lossless)
           SM121_BF16=1; SM121_WIDERES=1; SM121_PDL=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
           SHARD_ROUTED_UP=1; OVERLAP_SHARED=1; BREAKABLE_CG=1; COMPILE_MODE=""

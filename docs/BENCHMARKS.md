@@ -1,6 +1,6 @@
 # Detailed Benchmarks & Stage History
 
-Complete Stage A → **Stage R4** (`nemochonk-vllm:fast-v13`) evaluation and benchmark progression for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on NVIDIA DGX Spark (`aarch64` GB10, SM 12.1).
+Complete Stage A → **Stage Q2 / Stage R5c-full** (`nemochonk-vllm:fast-v14`, permanent `2418 MHz` stock GB10 ceiling) evaluation and benchmark progression for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on NVIDIA DGX Spark (`aarch64` GB10, SM 12.1).
 
 For the concise quick start and recommended presets, see [`README.md`](../README.md).
 
@@ -53,6 +53,8 @@ For the concise quick start and recommended presets, see [`README.md`](../README
 | Stage R5c (`fast-v14` @ `2418 MHz` stock clock, max `59°C`) | 122.9 (**143.7ms**) | 142.9 | 141.5 | 163.6 *(warm 197ms)* | 253.9 (**296.3ms**) | **457.6** (**502.0ms**) |
 | Stage R5d (`fast-v14` uncapped `-rgc`, max `64°C`) | 134.5 (156.4ms) | 130.9 | **143.3** | 150.5 *(warm 188ms)* | **268.9** (306.5ms) | 413.1 (554.7ms) |
 | Stage R6 (`fast-v15` ablation: stock `b12x` + `0022/0023`) | 122.6 (149.6ms) | 129.8 | 123.3 | 119.4 (4266.3ms) | 265.6 (308.8ms) | 402.8 (532.8ms) |
+| **Stage Q2 (`fast-v14` 2× TP2 CHAMPION @ `2418 MHz`, `262k`, `int3_g64_h64`, zero offline cal)** | **53.8** (200.4ms) | **57.1** | **55.1** | **60.3** (**15755.6ms**) | **126.9** (314.3ms) | **205.3** (501.2ms) |
+| **Stage R5c-full (`fast-v14` 8× 1M CHAMPION @ permanent `2418 MHz`, cold prefill)** | 118.1 (163.7ms) | 121.0 | **139.5** | **146.2** (**3737.9ms**) | 241.3 (334.8ms) | 397.8 *(580.7ms; ±27.1)* |
 
 Cumulative speedup Baseline (4× `preview`) → **Stage R5b (`fast-v14` + `7.0.0-1027` / `580.196.07`, 8× 1M Champion)**:
 **`5.25×`** prose-low (`4.65×` TTFT) · **`5.57×`** prose-high · **`5.59×`** code · **`4.81×`** 4k · **`4.15×`** `c=4` · **`4.81×`** `c=8` (`436.8 tok/s`!)
@@ -217,3 +219,21 @@ Isolating `b12x@84fa0d61` (`Stage R5b`) against stock `b12x` (`Stage R6`, identi
 - **`c4 t=0.3`:** `229.09` vs `212.88` (**`+7.6%`**)
 
 *(And raising the GB10 GPU clock cap from `2200 → 2418 MHz` stock default pushed `c8_short` to **`457.6 tok/s` / `59.5` per user** at **`59°C` max**, zero throttling!)*
+
+---
+
+## `Stage Q2` (2× Spark TP2 Champion) & `Stage R5c-full` (8× Spark Permanent `2418 MHz` Cold Verification)
+
+### `Stage Q2` — Uncontested 2× DGX Spark Record (`--preset champion`, zero offline calibration)
+Running `nemochonk-vllm:fast-v14` (`b12x@84fa0d61`, Patch `0022` FLA PDL, Patch `0023` `--gdp-fused-decode`, `int3_g64_h64`, `--humming-pad-n 128`, `--batch-sharded-draft`, `--fp8-gate`, `--fp8-indexer`, `top_k=6`, `min_p=0.15`, `min_k=3`, gated lenient `0.8`, `3/4/3` dynamic spec, `--gmu 0.85`, `MXFP8_PREFILL_M=0`, `B12X_PREFILL_M=0`) at `2418 MHz` across 2× 128 GB Sparks:
+- **Memory & KV:** **`88.03 GiB/rank`** (`−1.76 GiB` vs `Q1`), **`664,722` KV tokens (`2.54×` at `262,144` — `+34%` over `Q1`)**, `pack_unpack_jit=0`, `3.88 / 7.54 GiB` `MemAvailable` under load, **`69°C / 66°C` max**, `0x0` throttle. *(Note: `MXFP8_PREFILL_M=128` hit `NV_ERR_NO_MEMORY` and `B12X_PREFILL_M=128` failed worker init on TP2 due to shadow weight/workspace memory.)*
+- **Quality:** `3/3` quality gate · **`49/50` GSM8K-50 (`43.44s`, `−23%` vs `Q1`'s `56.37s`)** · **`17/17` functional** (1st try).
+- **Speed (`eval_suite.py`):** `c1 t=0.0` `49.28` (`48.04` e2e_400, `0.23s` TTFT) · `c1 t=0.3` **`49.76`** (`48.71` e2e_400, **`0.192s` TTFT**) · `c4 t=0.3` **`29.16`/user / `109.47` combined** (`116.66` sum-per-user, `0.471s` TTFT).
+- **Speed (`bench.py`):** `c1_prose_low` **`53.8`** (`200.4ms`) · `c1_prose_high` **`57.1`** (`207.7ms`) · `c1_code` **`55.1`** (`199.5ms`) · `c1_4k` **`60.3`** (**`15,755.6ms` cold TTFT — `3.26×` faster than `Q1`'s `51.4s`**) · `c4_short` **`126.9`** (`33.3`/req, `314.3ms` — **`2.58×` vs `EXL3-2x-DGX-Sparks`'s `49.1`**) · **`c8_short` `205.3 tok/s`** (`27.2`/req, `501.2ms` — **`+49.3%` over `Q1`'s `137.5`**).
+
+### `Stage R5c-full` — 8× Spark Permanent `2418 MHz` Stock GB10 Ceiling (Cold Prefill)
+After permanently raising `spark-gpu-clock-cap.service` from `2200 → 2418 MHz` (verified `spark-kernel-drift-check.py` `{"ok": true, "issues": []}` across all 8/8 nodes):
+- **Memory & KV:** `25.79 GiB/rank`, **`4,703,575` KV tokens (`4.49×` at `1M`)**, `pack_unpack_jit=0`, **`20–23 GiB` `MemAvailable`**, **`53–65°C` max** across all 8 Sparks (`11.4–33.7 W`), `0x0` throttle.
+- **Quality:** `3/3` quality gate *(after 1 markdown-fence retry on Q2)* · **`49/50` GSM8K-50 (`24.06s`)** · **`17/17` functional** (1st try).
+- **Speed (`eval_suite.py`):** `c1 t=0.0` `99.85` (`96.08` e2e_400, `0.164s` TTFT) · `c1 t=0.3` **`122.11`** (`116.92` e2e_400, **`0.154s` TTFT**) · `c4 t=0.3` **`61.98`/user / `236.57` combined** (`247.89` sum-per-user, `227.06` e2e, `0.441s` TTFT).
+- **Speed (`bench.py` cold prefill):** `c1_prose_low` `118.1` (`163.7ms`) · `c1_prose_high` `121.0` (`179.2ms`) · `c1_code` **`139.5`** (`164.3ms`) · `c1_4k` **`146.2`** (**`3,737.9ms` cold TTFT**, `−232ms` vs `R5b`) · `c4_short` `241.3` (`64.0`/req, `334.8ms`) · `c8_short` `397.8` (`55.2`/req, `580.7ms`, `±27.1` variance; peak `2418 MHz` `R5c` run hit **`457.6 tok/s` / `59.5`/req**).

@@ -2,8 +2,8 @@
 
 **Fast, reproducible inference for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on 2×, 4×, or 8× NVIDIA DGX Sparks (`aarch64` GB10, SM 12.1) over 200GbE RoCEv2.**
 
-- **8× Sparks (`--preset champion`, `1M` ctx):** **`106–149 tok/s`** single-user · **`264.7 tok/s`** `c=4` (`71.9`/user) · **`436.8 tok/s`** `c=8` (`57.5`/user!) · **`0.149s`** TTFT · **`4.70M` KV tokens (`4.48×`)** *(`fast-v14` + kernel `7.0.0-1027` / driver `580.196.07`)*
-- **2× Sparks (`--preset lossless`, `262k` ctx):** **`38.0–52.5 tok/s`** single-user · **`79.2–94.1 tok/s`** `c=4` · **`137.5 tok/s`** `c=8` — *zero offline calibration*
+- **8× Sparks (`--preset champion`, `1M` ctx):** **`118–146 tok/s`** single-user *(up to **`122.1` `c1 t=0.3`**)* · **`236.6–264.7 tok/s`** `c=4` · **`398–458 tok/s`** `c=8` *(up to **`59.5`/user** at stock `2418 MHz`)* · **`0.154s`** TTFT · **`4.70M` KV tokens (`4.49×`)** *(`fast-v14` + kernel `7.0.0-1027` / driver `580.196.07` + permanent `2418 MHz` clock ceiling)*
+- **2× Sparks (`--preset champion`, `262k` ctx):** **`53.8–60.3 tok/s`** single-user · **`126.9 tok/s`** `c=4` (`33.3`/user) · **`205.3 tok/s`** `c=8` (`27.2`/user) · **`665k` KV tokens (`2.54×`)** · **`15.8s` cold 7.3k TTFT** — *zero offline calibration*
 - **Same quality bar everywhere:** **`49/50` GSM8K-50** (`effort=low`) · **`17/17` functional checks** (1st try) · **`3/3` quality gate**
 - **Upstream contribution:** [`vllm-project/vllm#75713`](https://github.com/vllm-project/vllm/pull/75713) (`MistralLarge5: implement compute_logits_local for batch-sharded sampling`)
 
@@ -11,23 +11,23 @@
 
 ## Performance at a Glance
 
-| Metric | Stock `4×` BF16 | `tonyd2wild` `4×` Default (MTP 3) | **Our `2×` (`Q1`)** | **Our `4×` (`J4a`)** | **Our `8×` MXFP4 (`O2`)** | **Our `8×` Champion (`R5b`)** |
+| Metric | Stock `4×` BF16 | `tonyd2wild` `4×` Default (MTP 3) | **Our `2×` Champion (`Q2`)** | **Our `4×` (`J4a`)** | **Our `8×` MXFP4 (`O2`)** | **Our `8×` Champion (`R5b` / `R5c-full` @ `2418 MHz`)** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Launch command** | — | — | `tp2 --preset lossless` | `tp4 --preset lossless` | `tp8 --preset lossless` | **`tp8 --preset champion`** |
-| **Context / KV pool** | `1M` / `2.97M` | `1M` / `3.39M` (`3.24×`) | `262k` / `496k` (`1.89×`) | `256k` / `~3.08M` | `1M` / `3.74M` (`3.57×`) | **`1M` / `4.69M` (`4.47×`)** |
-| **Weights / rank** | `63.95 GiB` | `60.92 GiB` | `89.79 GiB` | `~57.1 GiB` | `33.84 GiB` | **`25.79 GiB`** |
-| **GSM8K-50 (`effort=low`)** | `49/50` (`53s`) | `49/50` (`44s`) | **`49/50`** (`56.4s`) | **`49/50`** (`40.6s`) | **`49/50`** (`31.8s`) | **`49/50` (`25.3s`)** |
-| **Functional / quality** | `17/17` / `5/5` | `17/17` / `5/5` | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17`** / `3/3` |
-| **`c1` decode (`t=0.3`)** | `36.2 tok/s` | `57.3 tok/s` | `38.7 tok/s` | `57.5 tok/s` | `77.2 tok/s` | **`111.0 tok/s`** |
-| **`c1` decode (`t=1.0` prose/code)** | — | — | `38.4–52.5` | `60.3–78.4` | `83.0–104.3` | **`124.4–148.6 tok/s`** |
-| **`c1` e2e (`400 tok`, `t=0 / t=0.3`)** | `24.8` | `42.0` | `37.0 / 37.6` | `53.3 / 53.1` | `84.4 / 75.0` | **`102.3 / 106.7 tok/s`** |
-| **`c1` TTFT** | `0.57 s` | `0.49 s` | `0.29 s` | `0.57 s` | `0.15 s` | **`0.149 s`** |
-| **`c4` combined (`t=0.3` / `t=1.0`)** | `48.2` | `71.5` | `79.2 / 94.1` | `116.9 / 122.3` | `170.9 / 182.5` | **`229.1 / 264.7 tok/s`** |
-| **`c8` combined (`t=1.0`)** | — | — | `137.5` | `199.3` | `275.0` | **`436.8 tok/s` (`57.5`/user)** |
-| **vs `tonyd2wild` `4×` Default** | `0.63×` `c1` | baseline | **`1.11×` `c4`** on 2 nodes | **`1.63×` `c4`** on 4 nodes | **`1.35×` `c1` / `2.39×` `c4`** | **`1.94×` `c1` / `3.20–3.70×` `c4` / `3.3×` TTFT** |
-| **vs Stock `4×` BF16** | baseline | `1.58×` `c1` | **`1.64×` `c4`** on 2 nodes | **`2.43×` `c4`** on 4 nodes | **`2.13×` `c1` / `3.55×` `c4`** | **`3.07×` `c1` / `4.75–5.49×` `c4` / `3.8×` TTFT** |
+| **Launch command** | — | — | **`tp2 --preset champion`** | `tp4 --preset lossless` | `tp8 --preset lossless` | **`tp8 --preset champion`** |
+| **Context / KV pool** | `1M` / `2.97M` | `1M` / `3.39M` (`3.24×`) | **`262k` / `665k` (`2.54×`)** | `256k` / `~3.08M` | `1M` / `3.74M` (`3.57×`) | **`1M` / `4.70M` (`4.49×`)** |
+| **Weights / rank** | `63.95 GiB` | `60.92 GiB` | **`88.03 GiB`** | `~57.1 GiB` | `33.84 GiB` | **`25.79 GiB`** |
+| **GSM8K-50 (`effort=low`)** | `49/50` (`53s`) | `49/50` (`44s`) | **`49/50` (`43.4s`)** | **`49/50`** (`40.6s`) | **`49/50`** (`31.8s`) | **`49/50` (`24.1–25.3s`)** |
+| **Functional / quality** | `17/17` / `5/5` | `17/17` / `5/5` | **`17/17` / `3/3`** | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17` / `3/3`** |
+| **`c1` decode (`t=0.3`)** | `36.2 tok/s` | `57.3 tok/s` | **`49.8 tok/s`** | `57.5 tok/s` | `77.2 tok/s` | **`111.0–122.1 tok/s`** |
+| **`c1` decode (`t=1.0` prose/code)** | — | — | **`53.8–60.3 tok/s`** | `60.3–78.4` | `83.0–104.3` | **`118.1–148.6 tok/s`** |
+| **`c1` e2e (`400 tok`, `t=0 / t=0.3`)** | `24.8` | `42.0` | **`48.0 / 48.7`** | `53.3 / 53.1` | `84.4 / 75.0` | **`96.1 / 116.9 tok/s`** *(`R5c-full`)* |
+| **`c1` TTFT** | `0.57 s` | `0.49 s` | **`0.192 s`** | `0.57 s` | `0.15 s` | **`0.149–0.154 s`** |
+| **`c4` combined (`t=0.3` / `t=1.0`)** | `48.2` | `71.5` | **`109.5 / 126.9`** | `116.9 / 122.3` | `170.9 / 182.5` | **`236.6 / 264.7 tok/s`** |
+| **`c8` combined (`t=1.0`)** | — | — | **`205.3 tok/s` (`27.2`/user)** | `199.3` | `275.0` | **`436.8–457.6 tok/s` (`57.5–59.5`/user)** |
+| **vs `tonyd2wild` `4×` Default** | `0.63×` `c1` | baseline | **`1.77×` `c4`** on 2 nodes | **`1.63×` `c4`** on 4 nodes | **`1.35×` `c1` / `2.39×` `c4`** | **`2.13×` `c1` / `3.31–3.70×` `c4` / `3.2×` TTFT** |
+| **vs Stock `4×` BF16** | baseline | `1.58×` `c1` | **`1.38×` `c1` / `2.63×` `c4`** on 2 nodes | **`2.43×` `c4`** on 4 nodes | **`2.13×` `c1` / `3.55×` `c4`** | **`3.37×` `c1` / `4.91–5.49×` `c4` / `3.7×` TTFT** |
 
-Full historical progression (`Stage A` → `Stage R5b`), per-stage tables, and 3-bit MoE memory math live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Full historical progression (`Stage A` → `Stage Q2` / `Stage R5c-full`), per-stage tables, and 3-bit MoE memory math live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 
@@ -63,7 +63,10 @@ cp scripts/nodes.conf.tp8.example scripts/nodes.conf.tp8 && $EDITOR scripts/node
 # 4-Spark lossless (NVFP4 trunk/lm_head, zero MoE pruning)
 ./scripts/launch_tp4.sh --preset lossless
 
-# 2-Spark online 3-bit (fits 2x 128 GB Sparks, zero offline calibration, 262k ctx)
+# 2-Spark champion (Stage Q2 — 53.8–60.3 c1 / 126.9 c4 / 205.3 c8, 665k KV at 262k ctx, zero offline cal)
+./scripts/launch_tp2.sh --preset champion
+
+# 2-Spark lossless online 3-bit (Stage Q1 — full top_k=10, exact delta=0.0, 495k KV at 262k ctx)
 ./scripts/launch_tp2.sh --preset lossless
 ```
 
@@ -89,7 +92,8 @@ Run `./scripts/launch_tp8.sh --help` (or `launch_tp4.sh` / `launch_tp2.sh --help
 | `launch_tp8.sh` | `lossless` | Native MXFP4, `top_k=10` | `MTP=3`, exact `delta=0.0` | Maximum fidelity on 8 Sparks |
 | `launch_tp8.sh` | `fast` / `turbo` | Native MXFP4, `top_k=6` | `MTP=4` / `MTP=5`, lenient `0.6` / `1.1` | Higher speed without 3-bit MoE |
 | `launch_tp4.sh` | `lossless` / `fast` / `turbo` | Native MXFP4 | `MTP=3` / `4` / `5` | 4-Spark clusters (`--max-model-len 1048576 --gmu 0.79` for `1M`) |
-| `launch_tp2.sh` | `lossless` / `smart` / `fast` / `turbo` | `uint3_g64_h64` *(online)* | `MTP=3` / `3/4/3` / `4` / `5` | 2-Spark clusters (`262k` ctx, default `--gmu 0.82`) |
+| `launch_tp2.sh` | `champion` *(alias: `q2`)* | `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, `pad_n=128` | `3/4/3` dynamic, gated lenient `0.8`, `bsd` | **2-Spark record** (`205.3 c8`, `665k` KV at `262k`, `--gmu 0.85`) |
+| `launch_tp2.sh` | `lossless` / `smart` / `fast` / `turbo` | `uint3_g64_h64` *(online)* | `MTP=3` / `3/4/3` / `4` / `5` | 2-Spark exact / alternate presets (`262k` ctx, default `--gmu 0.82`) |
 
 Common overrides: `--image <tag>`, `--max-model-len <N>`, `--gmu <float>`, `--moe-3bit <fmt>`, `--no-sparknet`, `--strict-plain-chat-grammar`, `--model-dir <path>`.
 

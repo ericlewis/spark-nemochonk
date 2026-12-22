@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 3.628,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 605,
+      "completion_tokens": 567,
+      "completion_tokens_details": {
+        "reasoning_tokens": 452
+      }
+    },
+    "reasoning_len": 1053,
+    "content": "Using repeated squaring modulo \\(97\\):\n\n1. \\(17^2 = 289 \\equiv 289 - 2(97) = 95 \\equiv -2 \\pmod{97}\\).\n2. \\(17^4 = (17^2)^2 \\equiv (-2)^2 = 4 \\pmod{97}\\).\n3. \\(17^5 = 17^4 \\cdot 17 \\equiv 4 \\cdot 17 = 68 \\pmod{97}\\).\n\nThus, the least nonnegative residue is **68**.",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 17.445,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 2434,
+      "completion_tokens": 2356,
+      "completion_tokens_details": {
+        "reasoning_tokens": 1952
+      }
+    },
+    "reasoning_len": 8487,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "class LRUCache:\n    class _Node:\n        __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n        def __init__(self, key=0, value=0):\n            self.key = key\n            self.value = value\n            self.prev = None\n            self.next = None\n\n    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.nodes = {}\n        self.head = self._Node()  # Sentinel: most recently used side\n        self.tail = self._Node()  # Sentinel: least recently used side\n        self.head.next = self.tail\n        self.tail.prev = self.head\n\n    def _remove(self, node):\n        node.prev.next = node.next\n        node.next.prev = node.prev\n\n    def _append_after_head(self, node):\n        node.prev = self.head\n        node.next = self.head.next\n        self.head.next.prev = node\n        self.head.next = node\n\n    def _make_most_recent(self, node):\n        self._remove(node)\n        self._append_after_head(node)\n\n    def get(self, key: int) -> int:\n        node = self.nodes.get(key)\n        if node is None:\n            return -1\n        self._make_most_recent(node)\n        return node.value\n\n    def put(self, key: int, value: int) -> None:\n        if self.capacity <= 0:\n            return\n\n        node = self.nodes.get(key)\n        if node is not None:\n            node.value = value\n            self._make_most_recent(node)\n            return\n\n        if len(self.nodes) >= self.capacity:\n            lru = self.tail.prev\n            self._remove(lru)\n            del self.nodes[lru.key]\n\n        node = self._Node(key, value)\n        self.nodes[key] = node\n        self._append_after_head(node)\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 4.299,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 181,
+      "completion_tokens": 78,
+      "completion_tokens_details": {
+        "reasoning_tokens": 45
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "9pjDtbqE4",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo, Japan\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}
