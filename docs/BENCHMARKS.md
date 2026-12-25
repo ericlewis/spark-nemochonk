@@ -1,6 +1,6 @@
 # Detailed Benchmarks & Stage History
 
-Complete Stage A → **Stage R7b** (`nemochonk-vllm:fast-v16`, permanent `2418 MHz` stock GB10 ceiling) evaluation and benchmark progression for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on NVIDIA DGX Spark (`aarch64` GB10, SM 12.1).
+Complete Stage A → **Stage R8b** (`nemochonk-vllm:fast-v17`, permanent `2418 MHz` stock GB10 ceiling, persistent local-NVMe Tier-2 KV) evaluation and benchmark progression for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on NVIDIA DGX Spark (`aarch64` GB10, SM 12.1).
 
 For the concise quick start and recommended presets, see [`README.md`](../README.md).
 
@@ -56,10 +56,12 @@ For the concise quick start and recommended presets, see [`README.md`](../README
 | **Stage Q2 (`fast-v14` 2× TP2 CHAMPION @ `2418 MHz`, `262k`, `int3_g64_h64`, zero offline cal)** | **53.8** (200.4ms) | **57.1** | **55.1** | **60.3** (**15755.6ms**) | **126.9** (314.3ms) | **205.3** (501.2ms) |
 | **Stage R5c-full (`fast-v14` 8× 1M CHAMPION @ permanent `2418 MHz`, cold prefill)** | 118.1 (163.7ms) | 121.0 | 139.5 | 146.2 (3737.9ms) | 241.3 (334.8ms) | 397.8 *(580.7ms; ±27.1)* |
 | Stage R7a (`fast-v16`: `b12x@4c58f170` + `btopk`, *contended w/ live ~89k client*) | 71.0 *(266.6ms)* | 70.4 | 80.7 | 89.6 (**3561.9ms**) | 206.2 (410.2ms) | 346.6 (585.6ms) |
-| **Stage R7b (`fast-v16` 8× 1M CHAMPION: `b12x@4c58f170` + `0024` + `0025` routed overlap)** | **137.8** (**163.3ms**) | **147.5** | **148.2** | **146.7** (5679.9ms) | **304.1** (**319.0ms**) | **414.5** (599.7ms; ±8.0) |
+| **Stage R7b (`fast-v16` 8× 1M: `b12x@4c58f170` + `0024` + `0025` routed overlap)** | **137.8** (163.3ms) | 147.5 | **148.2** | 146.7 (5679.9ms) | 304.1 (**319.0ms**) | 414.5 (599.7ms; ±8.0) |
+| Stage R8a (`fast-v17`: `gmu=0.72`, `0026/0027`, `mamba-shared-prefix`, `c1 MTP=4`) | 101.5 (158.6ms) | 125.3 | 145.1 | **149.0** (**5079.8ms**) | 248.0 (357.4ms) | 422.4 (534.3ms) |
+| **Stage R8b (`fast-v17` 8× 1M CHAMPION: `3/4/3` + `--kv-nvme-cache` Tier-2)** | 128.8 (**148.0ms**) | **149.2** | 144.9 | 148.2 (5171.7ms) | **304.9** (324.3ms) | **423.0** (564.9ms; ±18.8) |
 
-Cumulative speedup Baseline (4× `preview`) → **Stage R7b (`fast-v16` + `7.0.0-1027` / `580.196.07` + `2418 MHz`, 8× 1M Champion)**:
-**`5.81×`** prose-low (`4.25×` TTFT) · **`5.69×`** prose-high · **`5.98×`** code · **`4.75×`** 4k · **`4.77×`** `c=4` (**`304.1 tok/s`!**) · **`4.56×`** `c=8` (`414.5 tok/s`, peak `R5c`: `457.6`)
+Cumulative speedup Baseline (4× `preview`) → **Stage R8b (`fast-v17` + `7.0.0-1027` / `580.196.07` + `2418 MHz`, 8× 1M Champion)**:
+**`5.43×`** prose-low (`4.69×` TTFT) · **`5.76×`** prose-high (**`149.2 tok/s`!**) · **`5.84×`** code · **`4.80×`** 4k · **`4.78×`** `c=4` (**`304.9 tok/s`!**) · **`4.65×`** `c=8` (**`423.0 tok/s`**, peak `R5c`: `457.6`)
 
 ---
 
@@ -250,3 +252,22 @@ After permanently raising `spark-gpu-clock-cap.service` from `2200 → 2418 MHz`
   - **Quality:** **`3/3` quality gate** (1st try; **LRU `8.41s` vs `17.45s`**) · **`49/50` GSM8K-50 (`24.69s`)** · **`17/17` functional** (1st try; **LRU `8.14s` vs `13.76s`**).
   - **Speed (`eval_suite.py`):** `c1 t=0.0` **`123.67`** (`118.69` e2e_400, **`0.144s` TTFT**, **`+23.9%`** vs `R5c-full`) · `c1 t=0.3` **`129.21`** (`123.33` e2e_400, `0.156s` TTFT, **`+5.8%`**) · `c4 t=0.3` **`69.62`/user / `261.95` combined** (`278.51` sum, `246.06` e2e, **`0.407s` TTFT**, **`+10.7%`**).
   - **Speed (`bench.py`):** `c1_prose_low` **`137.8`** (`163.3ms`, **`+16.7%`**) · `c1_prose_high` **`147.5`** (`168.3ms`, **`+21.9%`**) · `c1_code` **`148.2`** (`165.0ms`, **`+6.2%`**) · `c1_4k` **`146.7`** (`5,679.9ms` cold TTFT due to prefill side-stream contention) · **`c4_short` `304.1 tok/s`** (**`78.8`/req**, `319.0ms`, **`+26.0%` vs `R5c-full` / `+14.9%` vs `R5b`**) · `c8_short` **`414.5 tok/s`** (**`58.3`/req**, `wall=395.2 ±8.0`, **`3.4×` tighter variance**).
+
+---
+
+## `Stage R8a` & `Stage R8b` (`fast-v17`: Single-User Hot KV + Branching GDN + `/v1/messages` Preservation + Cross-Restart Local-NVMe Tier-2 KV)
+
+- **`Stage R8a` (`--gmu 0.72`, `--mamba-shared-prefix`, `--preserve-inline-system-cache`, Patch `0026` decode-only overlap gate, `c=1` `MTP=4`):**
+  - Proved **`5,821,632` KV tokens (`5.55×` at `1M`)**, **`2.99 GiB` CUDA graphs**, **`49/50` GSM8K-50 (`24.46s`)**, **`17/17` functional**, **`3/3` quality** (1st try).
+  - **Branching `7.1k` prefix cache:** `5.006s` cold → **`0.514s` warm (`9.74×` speedup!)** across diverging suffixes.
+  - **`/v1/messages` inline system reminder (`Patch 0027`):** `4.593s` turn 1 → **`0.572s` turn 2 (`8.03×` speedup!)** with zero prefix-cache invalidation.
+  - **Ablation insight:** `MTP=4` on `c=1` had only `6.8%` 4th-token acceptance (`c1 t=0` dropped `123.7 → 99.0`), so `Stage R8b` reverted to **`[[1, 1, 3], [2, 4, 4], [5, 32, 3]]`**.
+- **`Stage R8b` (`R8a` + `3/4/3` + `--kv-nvme-cache` `PosixFSOffloadingWorker` — NEW LIVE CHAMPION):**
+  - **Memory & KV:** `25.79 GiB/rank`, **`2.63 GiB` CUDA graphs (`−0.82 GiB` vs `R5c-full`)**, **`5,826,723` KV tokens (`5.56×` at `1M`)**, `12–16 GiB` `MemAvailable`, **`54–67°C`**, `0x0` throttle.
+  - **Quality:** **`3/3` quality** (1st try; **LRU `6.84s` — fastest ever!**) · **`49/50` GSM8K-50 (`25.27s`)** · **`17/17` functional** (1st try).
+  - **Speed (zero NVMe overhead!):** `c1 t=0.0` **`120.63`** (`0.146s` TTFT) · `c1 t=0.3` **`126.79`** (`0.149s` TTFT) · `c4 t=0.3` **`70.69`/user / `272.40` combined** (`282.75` sum) · `c1_prose_low` **`128.8`** (**`148.0ms`**) · **`c1_prose_high` `149.2`** *(record!)* · `c1_code` **`144.9`** · `c1_4k` **`148.2`** (`5,171.7ms` cold TTFT, `−508ms` vs `R7b`) · **`c4_short` `304.9`** (**`79.7`/req**, *record!*) · **`c8_short` `423.0`** (`57.6`/req).
+  - **Cross-Restart NVMe KV Persistence Proof (`16,583`-token unique prompt across full 8-node container restart):**
+    - Pre-restart cold write: **`12.923s`** (`189 .bin files / 398 MB` identically on all 8/8 Sparks).
+    - **Post-restart #1 (empty GPU RAM → local NVMe SSDs):** **`0.855s`** (**`15.1×` faster!**, **`97.6%` external prefix cache hit rate**, exact needle `ORION-8421-DELTA` recovered!).
+    - Measured reload bandwidth: `1.11 GiB/rank` in **`0.256s`** = **`4.67 GB/s` per Spark (`37.3 GB/s` aggregate)**.
+    - Post-restart #2 (warm GPU RAM): **`0.831s`** — NVMe reload is **only `24 ms` slower than hot GPU RAM**.

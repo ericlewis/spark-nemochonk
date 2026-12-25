@@ -1,0 +1,15 @@
+FROM nemochonk-vllm:fast-v16
+COPY patches/vllm/0026-ml5-decode-only-routed-overlap.patch \
+     patches/vllm/0027-ml5-anthropic-preserve-inline-system-cache.patch \
+     patches/vllm/0028-ml5-posix-nvme-fs-kv-offload.patch \
+     /tmp/patches/vllm/
+RUN set -eu; \
+    cd /workspace/vllm; \
+    git apply /tmp/patches/vllm/0026-ml5-decode-only-routed-overlap.patch; \
+    git apply /tmp/patches/vllm/0027-ml5-anthropic-preserve-inline-system-cache.patch; \
+    git apply /tmp/patches/vllm/0028-ml5-posix-nvme-fs-kv-offload.patch; \
+    python3 -m compileall -q \
+      vllm/models/mistral/mistral_large5/nvidia/routed_moe_overlap.py \
+      vllm/entrypoints/anthropic/serving.py \
+      vllm/v1/kv_offload/fs >/dev/null; \
+    rm -rf /tmp/patches

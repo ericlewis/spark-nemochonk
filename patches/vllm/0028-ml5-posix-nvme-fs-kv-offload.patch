@@ -1,0 +1,198 @@
+--- /dev/null
++++ b/vllm/v1/kv_offload/fs/posix_worker.py
+@@ -0,0 +1,140 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""POSIX NVMe offloading worker — GPU<->NVMe via cudaMemcpy + pread/pwrite."""
++
++import ctypes
++import os
++import threading
++import uuid
++from typing import Any
++
++import torch
++
++from vllm.logger import init_logger
++from vllm.v1.kv_offload.base import CanonicalKVCaches
++from vllm.v1.kv_offload.file_mapper import FileMapper
++from vllm.v1.kv_offload.fs.worker import FileOp, ThreadPoolFSWorker
++
++logger = init_logger(__name__)
++
++_CUDA_MEMCPY_HOST_TO_DEVICE = 1
++_CUDA_MEMCPY_DEVICE_TO_HOST = 2
++
++
++class PosixFSOffloadingWorker(ThreadPoolFSWorker):
++    """Stores/loads KV blocks on local NVMe without cuFile/GDS requirements.
++
++    On unified-memory systems (e.g. NVIDIA DGX Spark GB10), staging buffers sit
++    in the same LPDDR5x pool and are reused per I/O thread.
++    """
++
++    extra_config_keys = frozenset({"posix_max_io_threads"})
++
++    def __init__(
++        self,
++        file_mapper: FileMapper,
++        blocks_per_file: int,
++        device: torch.device,
++        kv_caches: CanonicalKVCaches,
++        root_dir: str,
++        extra_config: dict[str, Any],
++    ):
++        io_threads = int(extra_config.get("posix_max_io_threads", 16))
++        self._root_dir = root_dir
++        self._tls = threading.local()
++        self._cudart = ctypes.CDLL("libcudart.so")
++        self._cudart.cudaMemcpy.argtypes = [
++            ctypes.c_void_p,
++            ctypes.c_void_p,
++            ctypes.c_size_t,
++            ctypes.c_int,
++        ]
++        self._cudart.cudaMemcpy.restype = ctypes.c_int
++        os.makedirs(root_dir, exist_ok=True)
++        super().__init__(
++            file_mapper=file_mapper,
++            blocks_per_file=blocks_per_file,
++            device=device,
++            max_io_threads=io_threads,
++        )
++        logger.info(
++            "PosixFSOffloadingWorker initialized (root_dir=%s, threads=%d)",
++            root_dir,
++            io_threads,
++        )
++
++    def _get_staging_buf(self, size_bytes: int) -> ctypes.Array:
++        buf = getattr(self._tls, "buf", None)
++        if buf is None or len(buf) < size_bytes:
++            buf = ctypes.create_string_buffer(size_bytes)
++            self._tls.buf = buf
++        return buf
++
++    def _memcpy(self, dst: int, src: int, size_bytes: int, kind: int) -> None:
++        err = self._cudart.cudaMemcpy(
++            ctypes.c_void_p(dst),
++            ctypes.c_void_p(src),
++            ctypes.c_size_t(size_bytes),
++            kind,
++        )
++        if err != 0:
++            raise RuntimeError(f"cudaMemcpy(kind={kind}, size={size_bytes}) failed: {err}")
++
++    def write_block(self, file_path: str, ops: list[FileOp]) -> None:
++        if os.path.exists(file_path):
++            return
++        os.makedirs(os.path.dirname(file_path), exist_ok=True)
++        tmp_path = f"{file_path}_{uuid.uuid4().hex}.tmp"
++        try:
++            fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
++            try:
++                for op in ops:
++                    if op.size_bytes <= 0:
++                        continue
++                    buf = self._get_staging_buf(op.size_bytes)
++                    self._memcpy(
++                        ctypes.addressof(buf),
++                        op.device_ptr,
++                        op.size_bytes,
++                        _CUDA_MEMCPY_DEVICE_TO_HOST,
++                    )
++                    view = memoryview(buf)[: op.size_bytes]
++                    written = 0
++                    while written < op.size_bytes:
++                        n = os.pwrite(fd, view[written:], op.file_offset + written)
++                        if n <= 0:
++                            raise OSError(
++                                f"short pwrite to {tmp_path}: {written}/{op.size_bytes}"
++                            )
++                        written += n
++            finally:
++                os.close(fd)
++            os.replace(tmp_path, file_path)
++        except Exception:
++            try:
++                os.unlink(tmp_path)
++            except OSError:
++                pass
++            raise
++
++    def read_block(self, file_path: str, ops: list[FileOp]) -> None:
++        fd = os.open(file_path, os.O_RDONLY)
++        try:
++            for op in ops:
++                if op.size_bytes <= 0:
++                    continue
++                data = os.pread(fd, op.size_bytes, op.file_offset)
++                if len(data) != op.size_bytes:
++                    raise OSError(
++                        f"short pread from {file_path}: {len(data)}/{op.size_bytes}"
++                    )
++                buf = self._get_staging_buf(op.size_bytes)
++                ctypes.memmove(buf, data, op.size_bytes)
++                self._memcpy(
++                    op.device_ptr,
++                    ctypes.addressof(buf),
++                    op.size_bytes,
++                    _CUDA_MEMCPY_HOST_TO_DEVICE,
++                )
++        finally:
++            os.close(fd)
+--- a/vllm/v1/kv_offload/fs/factory.py
++++ b/vllm/v1/kv_offload/fs/factory.py
+@@ -112,3 +112,6 @@
+ FSWorkerFactory.register_backend(
+     "gds", "vllm.v1.kv_offload.fs.gds.worker", "GDSOffloadingWorker"
+ )
++FSWorkerFactory.register_backend(
++    "posix", "vllm.v1.kv_offload.fs.posix_worker", "PosixFSOffloadingWorker"
++)
+--- a/vllm/v1/kv_offload/fs/spec.py
++++ b/vllm/v1/kv_offload/fs/spec.py
+@@ -23,7 +23,7 @@
+     """Offloads KV directly between device memory and files, with the worker
+     backend picked by the fs_backend key (see FSWorkerFactory)."""
+ 
+-    extra_config_keys = OffloadingSpec.extra_config_keys | {"root_dir", "fs_index_size"}
++    extra_config_keys = OffloadingSpec.extra_config_keys | {"root_dir", "fs_index_size", "fs_local_per_rank"}
+ 
+     @classmethod
+     @override
+@@ -46,6 +46,7 @@
+         self.index_size = int(
+             self.extra_config.get("fs_index_size", DEFAULT_INDEX_SIZE)
+         )
++        self.local_per_rank = bool(self.extra_config.get("fs_local_per_rank", False))
+         # Same naming as the FS secondary tier, so either can read the other's
+         # files.
+         self.file_mapper = FileMapper.from_offloading_spec(
+@@ -64,6 +65,7 @@
+             self._manager = FSOffloadingManager(
+                 file_mapper=self.file_mapper,
+                 index_size=self.index_size,
++                all_ranks=not self.local_per_rank,
+             )
+         return self._manager
+ 
+--- a/vllm/v1/kv_offload/fs/manager.py
++++ b/vllm/v1/kv_offload/fs/manager.py
+@@ -45,6 +45,7 @@
+         self,
+         file_mapper: FileMapper,
+         index_size: int = DEFAULT_INDEX_SIZE,
++        all_ranks: bool = True,
+     ):
+         assert index_size > 0
+         self.medium = Medium.STORAGE
+@@ -53,7 +54,7 @@
+         # Keys whose store is in flight; their files may be incomplete.
+         self._storing: set[OffloadKey] = set()
+         self._fs_lookup = FsAsyncLookupManager(
+-            file_mapper, tier_type="fs", all_ranks=True
++            file_mapper, tier_type="fs", all_ranks=all_ranks
+         )
+ 
+     def _remember(self, key: OffloadKey) -> None:

@@ -1,0 +1,5 @@
+BRANCH_COLD: 5.006s prompt_tok=7112 ans=None
+BRANCH_WARM: 0.514s prompt_tok=7115 ans=None
+BRANCH_SPEEDUP: 9.73x
+ANTH_TURN1: HTTP=200 4.593s usage={'input_tokens': 7088, 'output_tokens': 32}
+ANTH_TURN2_INLINE_SYS: HTTP=200 0.572s usage={'input_tokens': 7114, 'output_tokens': 32} content=[{'type': 'thinking', 'thinking': "I need respond to user asks 6*7 just number. Should consider previous huge context irrelevant. I'll output 42 only. Ensure no extra.", 'signature': '903f5fbc21914025821926619805fa8f'}]

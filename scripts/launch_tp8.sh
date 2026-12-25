@@ -8,10 +8,11 @@ show_usage() {
 Usage: ./scripts/launch_tp8.sh [--preset <name>] [options]
 
 Presets:
-  champion (alias: r4)  Live Stage R7b 1M-ctx champion (fast-v16): int3_g64_h64 MoE,
-                        b12x@4c58f170, SM121 40KiB bounded_radix_topk, Humming routed
-                        MoE side-stream overlap, pad_n=128, batch-sharded draft, 3/4/3
-                        (49/50 GSM8K-50, 17/17 func, 129.2 c1 t=0.3, 148.2 code, 304.1 c4, 414.5 c8, 4.78M KV)
+  champion (alias: r4)  Live Stage R8b 1M-ctx champion (fast-v17): int3_g64_h64,
+                        b12x@4c58f170, bounded top-k, decode-only routed-MoE overlap,
+                        --gmu 0.72 (5.83M KV/5.56x), branching GDN checkpoints,
+                        /v1/messages inline-sys preservation, local NVMe KV persistence
+                        (49/50 GSM8K, 17/17 func, 149.2 c1, 304.9 c4, 423.0 c8, 15.1x NVMe reload)
   smart                 Balanced dynamic-spec preset (3/4/3, top_k=8, gated lenient 0.6)
   lossless              Native MXFP4 experts, zero pruning, exact delta=0.0, MTP=3
   fast                  MXFP4 experts, top_k=6, lenient_delta=0.6, MTP=4
@@ -19,14 +20,18 @@ Presets:
 
 Common options:
   -h, --help                Show this help and exit
-  --image <tag>             Docker image (default: nemochonk-vllm:fast-v16)
+  --image <tag>             Docker image (default: nemochonk-vllm:fast-v17)
   --max-model-len <N>       Context length (default: 1048576)
-  --gmu, --gpu-memory-utilization <f>  GPU memory utilization (default: 0.65)
+  --gmu, --gpu-memory-utilization <f>  GPU memory utilization (champion: 0.72; default: 0.65)
   --moe-3bit <fmt>          Online Humming 3-bit MoE (e.g. int3_g64_h64, uint3_g64_h64)
   --humming-pad-n <N>       Humming MoE N-padding alignment (default: 256; champion: 128)
   --batch-sharded-draft     Enable batch-sharded probabilistic MTP draft sampling
   --sm121-bounded-topk      Enable SM121 40 KiB bounded radix top-k (vllm#72427)
   --humming-routed-overlap  Enable Humming 3-bit routed MoE side-stream overlap (Patch 0025)
+  --humming-overlap-max-tokens <N>  Max eager tokens for side-stream overlap (default: 32)
+  --mamba-shared-prefix     Checkpoint GDN state at shared-prefix forks (9.7x branch speedup)
+  --preserve-inline-system-cache  Keep /v1/messages inline system reminders in-place (Patch 0027)
+  --kv-nvme-cache           Persist KV blocks on local NVMe across restarts (Patch 0028)
   --no-sparknet             Disable SparkNet 1-shot RoCE collectives (use NCCL)
   --strict-plain-chat-grammar  Keep Lark grammar enabled for plain chat requests
   --model-dir <path>        Override snapshot path inside container
@@ -49,7 +54,7 @@ fi
 # shellcheck source=nodes.conf.tp8.example
 source "$NODES_CONF"
 
-IMAGE="${IMAGE:-nemochonk-vllm:fast-v16}"
+IMAGE="${IMAGE:-nemochonk-vllm:fast-v17}"
 MODEL_DIR="${MODEL_DIR:-/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc}"
 HF_CACHE_DIR="${HF_CACHE_DIR:-${HOME}/.cache/huggingface}"
 CACHE_DIR="${CACHE_DIR:-${HOME}/.cache/spark-nemochonk}"
@@ -102,6 +107,10 @@ GDP_FUSED_DECODE=0
 GDP_B12X_PREFILL=0
 SM121_BOUNDED_TOPK=0
 HUMMING_ROUTED_OVERLAP=0
+HUMMING_OVERLAP_MAX_TOKENS=32
+MAMBA_SHARED_PREFIX=0
+PRESERVE_INLINE_SYSTEM_CACHE=0
+KV_NVME_CACHE=0
 OVERLAP_SHARED=0
 FP8_INDEXER=0
 FP8_GATE=0
@@ -158,6 +167,10 @@ while [[ $# -gt 0 ]]; do
     --gdp-b12x-prefill) GDP_B12X_PREFILL=1; shift ;;
     --sm121-bounded-topk) SM121_BOUNDED_TOPK=1; shift ;;
     --humming-routed-overlap) HUMMING_ROUTED_OVERLAP=1; shift ;;
+    --humming-overlap-max-tokens) HUMMING_OVERLAP_MAX_TOKENS="$2"; shift 2 ;;
+    --mamba-shared-prefix) MAMBA_SHARED_PREFIX=1; shift ;;
+    --preserve-inline-system-cache) PRESERVE_INLINE_SYSTEM_CACHE=1; shift ;;
+    --kv-nvme-cache) KV_NVME_CACHE=1; shift ;;
     --overlap-shared) OVERLAP_SHARED=1; shift ;;
     --fp8-indexer) FP8_INDEXER=1; shift ;;
     --fp8-gate) FP8_GATE=1; shift ;;
@@ -177,6 +190,7 @@ while [[ $# -gt 0 ]]; do
           MOE_TOPK=6; MOE_MIN_P="0.15"; MOE_MIN_K=3; LENIENT_DELTA="0.8"; LENIENT_GATED=1
           MXFP8_PREFILL_M=128; BATCH_SHARDED=1; BATCH_SHARDED_DRAFT=1
           GDP_FUSED_DECODE=1; GDP_B12X_PREFILL=0; SM121_BOUNDED_TOPK=1; HUMMING_ROUTED_OVERLAP=1
+          MAMBA_SHARED_PREFIX=1; PRESERVE_INLINE_SYSTEM_CACHE=1; KV_NVME_CACHE=1; GPU_MEM_UTIL="0.72"
           ;;
         lossless)
           SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
@@ -234,14 +248,14 @@ fi
 if [[ "$FP8_W8A16" -eq 1 && -z "$LINEAR_BACKEND" ]]; then
   LINEAR_BACKEND="marlin"
 fi
-CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}_bp${B12X_PREFILL_M}_os${OVERLAP_SHARED}_fi${FP8_INDEXER}_fg${FP8_GATE}_mdb${MTP_DRAFT_BITS}_mp8${MXFP8_PREFILL_M}_bs${BATCH_SHARDED}_pdl${SM121_PDL}_lg${LENIENT_GATED}_m3${MOE_3BIT:-0}_pn${HUMMING_PAD_N}_mm${MTP_MOE_BITS:-0}_bsd${BATCH_SHARDED_DRAFT}_gfd${GDP_FUSED_DECODE}_gbp${GDP_B12X_PREFILL}_btk${SM121_BOUNDED_TOPK}_hro${HUMMING_ROUTED_OVERLAP}"
+CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}_bp${B12X_PREFILL_M}_os${OVERLAP_SHARED}_fi${FP8_INDEXER}_fg${FP8_GATE}_mdb${MTP_DRAFT_BITS}_mp8${MXFP8_PREFILL_M}_bs${BATCH_SHARDED}_pdl${SM121_PDL}_lg${LENIENT_GATED}_m3${MOE_3BIT:-0}_pn${HUMMING_PAD_N}_mm${MTP_MOE_BITS:-0}_bsd${BATCH_SHARDED_DRAFT}_gfd${GDP_FUSED_DECODE}_gbp${GDP_B12X_PREFILL}_btk${SM121_BOUNDED_TOPK}_hro${HUMMING_ROUTED_OVERLAP}_omt${HUMMING_OVERLAP_MAX_TOKENS}_msp${MAMBA_SHARED_PREFIX}_pis${PRESERVE_INLINE_SYSTEM_CACHE}_kvn${KV_NVME_CACHE}"
 
 echo "Stopping any prior nemochonk-vllm containers (cache tag: ${CACHE_TAG})..."
 for entry in "${NODES[@]}"; do
   IFS=: read -r rank host ip role target hf_dir <<< "$entry"
   node_hf_dir="${hf_dir:-${HF_CACHE_DIR}}"
   target="${target:-${SSH_USER:-$USER}@${ip}}"
-  run_on_node "$target" "docker rm -f nemochonk-vllm >/dev/null 2>&1 || true; mkdir -p ${CACHE_DIR}/sparknet ${CACHE_DIR}/prof ${CACHE_DIR}/vllm_${CACHE_TAG} && rm -f ${CACHE_DIR}/prof/*" &
+  run_on_node "$target" "docker rm -f nemochonk-vllm >/dev/null 2>&1 || true; mkdir -p ${CACHE_DIR}/sparknet ${CACHE_DIR}/prof ${CACHE_DIR}/kv_nvme ${CACHE_DIR}/vllm_${CACHE_TAG} && rm -f ${CACHE_DIR}/prof/*" &
 done
 wait
 
@@ -276,6 +290,9 @@ for entry in "${NODES[@]}"; do
     -e "VLLM_ML5_GDP_B12X_PREFILL=${GDP_B12X_PREFILL}"
     -e "VLLM_ML5_SM121_BOUNDED_TOPK=${SM121_BOUNDED_TOPK}"
     -e "VLLM_ML5_HUMMING_ROUTED_OVERLAP=${HUMMING_ROUTED_OVERLAP}"
+    -e "VLLM_ML5_HUMMING_ROUTED_OVERLAP_MAX_TOKENS=${HUMMING_OVERLAP_MAX_TOKENS}"
+    -e "VLLM_ML5_PRESERVE_INLINE_SYSTEM_CACHE=${PRESERVE_INLINE_SYSTEM_CACHE}"
+    -e "PYTHONHASHSEED=0"
     -e "VLLM_ML5_OVERLAP_SHARED_EXPERTS=${OVERLAP_SHARED}"
     -e "VLLM_ML5_FP8_INDEXER=${FP8_INDEXER}"
     -e "VLLM_ML5_FP8_GATE=${FP8_GATE}"
@@ -290,6 +307,12 @@ for entry in "${NODES[@]}"; do
     EXTRA_ENV+=(-e VLLM_USE_BREAKABLE_CUDAGRAPH=0)
   fi
   EXTRA_ARGS=()
+  if [[ "$MAMBA_SHARED_PREFIX" -eq 1 ]]; then
+    EXTRA_ARGS+=(--enable-mamba-shared-prefix-checkpoint)
+  fi
+  if [[ "$KV_NVME_CACHE" -eq 1 ]]; then
+    EXTRA_ARGS+=(--kv-transfer-config '{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"spec_name":"FSOffloadingSpec","fs_backend":"posix","fs_local_per_rank":true,"root_dir":"/cache/kv_nvme"}}')
+  fi
   if [[ "$role" == "head" ]]; then
     EXTRA_ARGS+=(--host 0.0.0.0 --port 8000)
   else

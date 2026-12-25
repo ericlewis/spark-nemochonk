@@ -2,7 +2,7 @@
 
 **Fast, reproducible inference for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on 2×, 4×, or 8× NVIDIA DGX Sparks (`aarch64` GB10, SM 12.1) over 200GbE RoCEv2.**
 
-- **8× Sparks (`--preset champion`, `1M` ctx):** **`123.7–148.2 tok/s`** single-user *(up to **`129.2` `c1 t=0.3`**)* · **`304.1 tok/s`** `c=4` (`78.8`/user!) · **`414.5 tok/s`** `c=8` (`58.3`/user; peak `R5c`: `457.6`) · **`0.144s`** TTFT · **`4.78M` KV tokens (`4.55×`)** *(`fast-v16` + `b12x@4c58f170` + `vllm#72427` bounded top-k + Humming routed-MoE side-stream overlap + permanent `2418 MHz`)*
+- **8× Sparks (`--preset champion`, `1M` ctx):** **`128.8–149.2 tok/s`** single-user · **`304.9 tok/s`** `c=4` (`79.7`/user!) · **`423.0 tok/s`** `c=8` (`57.6`/user; peak `R5c`: `457.6`) · **`0.146s`** TTFT · **`5.83M` KV tokens (`5.56×`)** + **persistent local-NVMe Tier-2 KV (`15.1×` faster cross-restart reload, `37.3 GB/s` agg!)** + **`9.7×` branching prefix cache** + **`8.0×` `/v1/messages` inline-system preservation** *(`fast-v17` @ permanent `2418 MHz`)*
 - **2× Sparks (`--preset champion`, `262k` ctx):** **`53.8–60.3 tok/s`** single-user · **`126.9 tok/s`** `c=4` (`33.3`/user) · **`205.3 tok/s`** `c=8` (`27.2`/user) · **`665k` KV tokens (`2.54×`)** · **`15.8s` cold 7.3k TTFT** — *zero offline calibration*
 - **Same quality bar everywhere:** **`49/50` GSM8K-50** (`effort=low`) · **`17/17` functional checks** (1st try) · **`3/3` quality gate**
 - **Upstream contribution:** [`vllm-project/vllm#75713`](https://github.com/vllm-project/vllm/pull/75713) (`MistralLarge5: implement compute_logits_local for batch-sharded sampling`)
@@ -11,23 +11,23 @@
 
 ## Performance at a Glance
 
-| Metric | Stock `4×` BF16 | `tonyd2wild` `4×` Default (MTP 3) | **Our `2×` Champion (`Q2`)** | **Our `4×` (`J4a`)** | **Our `8×` MXFP4 (`O2`)** | **Our `8×` Champion (`R7b`, `fast-v16`)** |
+| Metric | Stock `4×` BF16 | `tonyd2wild` `4×` Default (MTP 3) | **Our `2×` Champion (`Q2`)** | **Our `4×` (`J4a`)** | **Our `8×` MXFP4 (`O2`)** | **Our `8×` Champion (`R8b`, `fast-v17`)** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Launch command** | — | — | **`tp2 --preset champion`** | `tp4 --preset lossless` | `tp8 --preset lossless` | **`tp8 --preset champion`** |
-| **Context / KV pool** | `1M` / `2.97M` | `1M` / `3.39M` (`3.24×`) | **`262k` / `665k` (`2.54×`)** | `256k` / `~3.08M` | `1M` / `3.74M` (`3.57×`) | **`1M` / `4.78M` (`4.55×`)** |
+| **Context / KV pool** | `1M` / `2.97M` | `1M` / `3.39M` (`3.24×`) | **`262k` / `665k` (`2.54×`)** | `256k` / `~3.08M` | `1M` / `3.74M` (`3.57×`) | **`1M` / `5.83M` (`5.56×`) + NVMe Tier-2** |
 | **Weights / rank** | `63.95 GiB` | `60.92 GiB` | **`88.03 GiB`** | `~57.1 GiB` | `33.84 GiB` | **`25.79 GiB`** |
-| **GSM8K-50 (`effort=low`)** | `49/50` (`53s`) | `49/50` (`44s`) | **`49/50` (`43.4s`)** | **`49/50`** (`40.6s`) | **`49/50`** (`31.8s`) | **`49/50` (`24.7s`)** |
-| **Functional / quality** | `17/17` / `5/5` | `17/17` / `5/5` | **`17/17` / `3/3`** | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17` / `3/3` (1st try)** |
-| **`c1` decode (`t=0.3`)** | `36.2 tok/s` | `57.3 tok/s` | **`49.8 tok/s`** | `57.5 tok/s` | `77.2 tok/s` | **`129.2 tok/s`** |
-| **`c1` decode (`t=1.0` prose/code)** | — | — | **`53.8–60.3 tok/s`** | `60.3–78.4` | `83.0–104.3` | **`137.8–148.2 tok/s`** |
-| **`c1` e2e (`400 tok`, `t=0 / t=0.3`)** | `24.8` | `42.0` | **`48.0 / 48.7`** | `53.3 / 53.1` | `84.4 / 75.0` | **`118.7 / 123.3 tok/s`** |
-| **`c1` TTFT** | `0.57 s` | `0.49 s` | **`0.192 s`** | `0.57 s` | `0.15 s` | **`0.144 s`** |
-| **`c4` combined (`t=0.3` / `t=1.0`)** | `48.2` | `71.5` | **`109.5 / 126.9`** | `116.9 / 122.3` | `170.9 / 182.5` | **`262.0 / 304.1 tok/s`** |
-| **`c8` combined (`t=1.0`)** | — | — | **`205.3 tok/s` (`27.2`/user)** | `199.3` | `275.0` | **`414.5 tok/s` (`58.3`/user)** *(peak `R5c`: `457.6`)* |
-| **vs `tonyd2wild` `4×` Default** | `0.63×` `c1` | baseline | **`1.77×` `c4`** on 2 nodes | **`1.63×` `c4`** on 4 nodes | **`1.35×` `c1` / `2.39×` `c4`** | **`2.25×` `c1` / `3.66–4.25×` `c4` / `3.4×` TTFT** |
-| **vs Stock `4×` BF16** | baseline | `1.58×` `c1` | **`1.38×` `c1` / `2.63×` `c4`** on 2 nodes | **`2.43×` `c4`** on 4 nodes | **`2.13×` `c1` / `3.55×` `c4`** | **`3.57×` `c1` / `5.43–6.31×` `c4` / `4.0×` TTFT** |
+| **GSM8K-50 (`effort=low`)** | `49/50` (`53s`) | `49/50` (`44s`) | **`49/50` (`43.4s`)** | **`49/50`** (`40.6s`) | **`49/50`** (`31.8s`) | **`49/50` (`25.3s`)** |
+| **Functional / quality** | `17/17` / `5/5` | `17/17` / `5/5` | **`17/17` / `3/3`** | **`17/17`** / `3/3` | **`17/17`** / `3/3` | **`17/17` / `3/3` (LRU `6.84s`!)** |
+| **`c1` decode (`t=0.3`)** | `36.2 tok/s` | `57.3 tok/s` | **`49.8 tok/s`** | `57.5 tok/s` | `77.2 tok/s` | **`126.8 tok/s`** |
+| **`c1` decode (`t=1.0` prose/code)** | — | — | **`53.8–60.3 tok/s`** | `60.3–78.4` | `83.0–104.3` | **`128.8–149.2 tok/s`** |
+| **`c1` e2e (`400 tok`, `t=0 / t=0.3`)** | `24.8` | `42.0` | **`48.0 / 48.7`** | `53.3 / 53.1` | `84.4 / 75.0` | **`115.8 / 121.4 tok/s`** |
+| **`c1` TTFT** | `0.57 s` | `0.49 s` | **`0.192 s`** | `0.57 s` | `0.15 s` | **`0.146–0.148 s`** |
+| **`c4` combined (`t=0.3` / `t=1.0`)** | `48.2` | `71.5` | **`109.5 / 126.9`** | `116.9 / 122.3` | `170.9 / 182.5` | **`272.4 / 304.9 tok/s`** |
+| **`c8` combined (`t=1.0`)** | — | — | **`205.3 tok/s` (`27.2`/user)** | `199.3` | `275.0` | **`423.0 tok/s` (`57.6`/user)** *(peak `R5c`: `457.6`)* |
+| **vs `tonyd2wild` `4×` Default** | `0.63×` `c1` | baseline | **`1.77×` `c4`** on 2 nodes | **`1.63×` `c4`** on 4 nodes | **`1.35×` `c1` / `2.39×` `c4`** | **`2.21×` `c1` / `3.81–4.26×` `c4` / `3.4×` TTFT** |
+| **vs Stock `4×` BF16** | baseline | `1.58×` `c1` | **`1.38×` `c1` / `2.63×` `c4`** on 2 nodes | **`2.43×` `c4`** on 4 nodes | **`2.13×` `c1` / `3.55×` `c4`** | **`3.50×` `c1` / `5.65–6.33×` `c4` / `3.9×` TTFT** |
 
-Full historical progression (`Stage A` → `Stage R7b`), per-stage tables, and 3-bit MoE memory math live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Full historical progression (`Stage A` → `Stage R8b`), per-stage tables, and 3-bit MoE memory math live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 
@@ -39,7 +39,7 @@ Full historical progression (`Stage A` → `Stage R7b`), per-stage tables, and 3
 
 ### 1. Build the image (on every node)
 ```bash
-docker build -t nemochonk-vllm:fast-v16 .
+docker build -t nemochonk-vllm:fast-v17 .
 ```
 *(Already on an earlier `fast-v*` image? See [`docker/deltas/`](docker/deltas/) for fast incremental delta Dockerfiles.)*
 
@@ -54,7 +54,7 @@ cp scripts/nodes.conf.tp8.example scripts/nodes.conf.tp8 && $EDITOR scripts/node
 
 ### 3. Launch with one command
 ```bash
-# 8-Spark champion (Stage R7b — 129 c1 t=0.3 / 148 code / 304 c4 / 415 c8, 1M ctx, 4.78M KV)
+# 8-Spark champion (Stage R8b — 149 c1 / 305 c4 / 423 c8, 1M ctx, 5.83M KV + persistent NVMe Tier-2!)
 ./scripts/launch_tp8.sh --preset champion
 
 # 8-Spark native MXFP4 lossless (no 3-bit requant, zero MoE pruning, 3.74M KV)
@@ -87,7 +87,7 @@ Run `./scripts/launch_tp8.sh --help` (or `launch_tp4.sh` / `launch_tp2.sh --help
 
 | Script | Preset | Routed MoE | Spec Decode | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| `launch_tp8.sh` | `champion` *(alias: `r4`)* | `int3_g64_h64`, `top_k=6`, `min_p=0.15`, `min_k=3`, `pad_n=128`, routed-MoE side stream | `3/4/3` dynamic, gated lenient `0.8`, `bsd`, `btopk` | **Recommended daily driver** (`129.2 c1`, `304.1 c4`, `414.5 c8`, `4.78M` KV) |
+| `launch_tp8.sh` | `champion` *(alias: `r4`)* | `int3_g64_h64`, `pad_n=128`, decode-only routed-MoE side stream | `3/4/3` dynamic, `btopk`, `5.83M` KV (`--gmu 0.72`) + NVMe Tier-2 | **Recommended daily driver** (`149.2 c1`, `304.9 c4`, `423.0 c8`, `15.1×` NVMe reload) |
 | `launch_tp8.sh` | `smart` | MXFP4 (or `--moe-3bit`), `top_k=8` | `3/4/3` dynamic, gated lenient `0.6` | Balanced dynamic spec without extra pruning |
 | `launch_tp8.sh` | `lossless` | Native MXFP4, `top_k=10` | `MTP=3`, exact `delta=0.0` | Maximum fidelity on 8 Sparks |
 | `launch_tp8.sh` | `fast` / `turbo` | Native MXFP4, `top_k=6` | `MTP=4` / `MTP=5`, lenient `0.6` / `1.1` | Higher speed without 3-bit MoE |
@@ -158,6 +158,9 @@ Common overrides: `--image <tag>`, `--max-model-len <N>`, `--gmu <float>`, `--mo
 - `patches/b12x/` — `0001` composite-plan guard + `0002` FlashInfer PR `#11043` SM 12x UE8M0 PTX fix applied to `local-inference-lab/flashinfer@4c58f170` (`fast-v16`).
 - `0024-ml5-sm121-bounded-radix-topk.patch` — Backport of `vllm#72427`: dispatches GB10/SM121 40 KiB SMEM `bounded_radix_topk` (zero workspace memset, 1 CTA/row) in `csrc/spark_sm121_bounded_radix_topk.cu`.
 - `0025-ml5-humming-routed-moe-overlap.patch` — Inspired by `vllm#77274`: opt-in parallel side-stream overlap for `HummingIndexedExperts` routed MoE beside GDP/attention and shared experts (`VLLM_ML5_HUMMING_ROUTED_OVERLAP=1`), with private per-layer workspaces and fused `shard_routed_up` AllReduce.
+- `0026-ml5-decode-only-routed-overlap.patch` — Gates eager side-stream routed-MoE overlap to `M <= 32` (`VLLM_ML5_HUMMING_ROUTED_OVERLAP_MAX_TOKENS`) to avoid prefill SM contention.
+- `0027-ml5-anthropic-preserve-inline-system-cache.patch` — Emits inline `role="system"` reminders on `/v1/messages` in-place as `[System Reminder]` user blocks (`VLLM_ML5_PRESERVE_INLINE_SYSTEM_CACHE=1`), preventing full prefix-cache invalidation (`8.03×` turn-2 speedup).
+- `0028-ml5-posix-nvme-fs-kv-offload.patch` — Adds `PosixFSOffloadingWorker` (`cudaMemcpy` + `pread`/`pwrite` with reusable thread-local buffers) and `fs_local_per_rank` to `FSOffloadingSpec` for persistent local-NVMe Tier-2 KV cache across restarts on DGX Spark without cuFile/GDS (`97.6%` external hit rate, **`15.1×` faster post-restart reload**, `37.3 GB/s` aggregate).
 
 </details>
 

@@ -1,0 +1,64 @@
+--- a/vllm/entrypoints/anthropic/serving.py
++++ b/vllm/entrypoints/anthropic/serving.py
+@@ -7,6 +7,7 @@
+ 
+ import json
+ import logging
++import os
+ import time
+ import uuid
+ from collections.abc import AsyncGenerator
+@@ -319,13 +320,21 @@
+                 if isinstance(renderer, HfRenderer)
+                 else ""
+             )
+-            logger.warning_once(
+-                "The chat template requires system-first ordering, so inline "
+-                "system messages in /v1/messages requests (e.g. Claude Code's "
+-                "per-turn reminders) are merged into the leading system prompt. "
+-                "Each new one changes the prompt prefix, so the rest of the "
+-                "conversation misses the prefix cache." + hint
+-            )
++            if os.getenv("VLLM_ML5_PRESERVE_INLINE_SYSTEM_CACHE", "0") == "1":
++                logger.warning_once(
++                    "Inline system messages in /v1/messages will be emitted "
++                    "in-place as user reminders "
++                    "(VLLM_ML5_PRESERVE_INLINE_SYSTEM_CACHE=1) to preserve "
++                    "prefix cache."
++                )
++            else:
++                logger.warning_once(
++                    "The chat template requires system-first ordering, so inline "
++                    "system messages in /v1/messages requests (e.g. Claude Code's "
++                    "per-turn reminders) are merged into the leading system prompt. "
++                    "Each new one changes the prompt prefix, so the rest of the "
++                    "conversation misses the prefix cache." + hint
++                )
+         return merge
+ 
+     @staticmethod
+@@ -483,7 +492,7 @@
+         # When the template requires system-first ordering, extract inline
+         # system messages from the messages array and merge them into the
+         # top-level block so the template doesn't reject them.
+-        if merge_inline_system:
++        if merge_inline_system and os.getenv("VLLM_ML5_PRESERVE_INLINE_SYSTEM_CACHE", "0") != "1":
+             for msg in anthropic_request.messages:
+                 if msg.role != "system":
+                     continue
+@@ -527,6 +536,15 @@
+             # no "content" key.
+             if msg.role == "system":
+                 if merge_inline_system:
++                    if os.getenv("VLLM_ML5_PRESERVE_INLINE_SYSTEM_CACHE", "0") == "1":
++                        text = cls._extract_system_text(msg)
++                        if text:
++                            openai_messages.append(
++                                {
++                                    "role": "user",
++                                    "content": f"[System Reminder]\n{text}",
++                                }
++                            )
+                     continue  # already merged into top-level by _convert_system_message
+                 text = cls._extract_system_text(msg)
+                 if text:

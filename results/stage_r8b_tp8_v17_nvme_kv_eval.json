@@ -1,0 +1,206 @@
+{
+  "url": "http://127.0.0.1:8000/v1/chat/completions",
+  "model": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+  "timestamp": "2026-12-25T02:46:47Z",
+  "gsm8k_50": {
+    "correct": 49,
+    "total": 50,
+    "elapsed_s": 25.27,
+    "completion_tokens": 8321,
+    "misses": [
+      {
+        "idx": 12,
+        "gold": "13",
+        "pred": "12",
+        "tail": "1. Annual lemon revenue: \\(7 \\times \\$1.50 = \\$10.50\\).\n2. Annual profit after watering and feeding: \\(\\$10.50 - \\$3 = \\$7.50\\).\n3. Years needed to recover the \\$90 planting cost: \\(\\$90 \\div \\$7.50 = 12\\).\n\nCarlos starts earning money after 12 years.\n\n#### 12"
+      }
+    ]
+  },
+  "functional_17": {
+    "passed": 17,
+    "total": 17,
+    "checks": [
+      {
+        "name": "basic_factual",
+        "passed": true,
+        "elapsed_s": 0.263,
+        "detail": ""
+      },
+      {
+        "name": "streaming_sse",
+        "passed": true,
+        "elapsed_s": 0.462,
+        "detail": ""
+      },
+      {
+        "name": "reasoning_low",
+        "passed": true,
+        "elapsed_s": 0.433,
+        "detail": ""
+      },
+      {
+        "name": "reasoning_high",
+        "passed": true,
+        "elapsed_s": 1.307,
+        "detail": ""
+      },
+      {
+        "name": "max_tokens_cap",
+        "passed": true,
+        "elapsed_s": 0.299,
+        "detail": ""
+      },
+      {
+        "name": "stop_sequence",
+        "passed": true,
+        "elapsed_s": 0.36,
+        "detail": ""
+      },
+      {
+        "name": "json_object_mode",
+        "passed": true,
+        "elapsed_s": 0.388,
+        "detail": ""
+      },
+      {
+        "name": "json_schema_mode",
+        "passed": true,
+        "elapsed_s": 0.468,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_auto",
+        "passed": true,
+        "elapsed_s": 0.534,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_forced",
+        "passed": true,
+        "elapsed_s": 0.922,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_none",
+        "passed": true,
+        "elapsed_s": 0.415,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_multi_turn",
+        "passed": true,
+        "elapsed_s": 0.519,
+        "detail": ""
+      },
+      {
+        "name": "tool_call_parallel",
+        "passed": true,
+        "elapsed_s": 0.698,
+        "detail": ""
+      },
+      {
+        "name": "code_lru_5of5",
+        "passed": true,
+        "elapsed_s": 9.594,
+        "detail": ""
+      },
+      {
+        "name": "code_merge_intervals",
+        "passed": true,
+        "elapsed_s": 1.877,
+        "detail": ""
+      },
+      {
+        "name": "multi_step_math",
+        "passed": true,
+        "elapsed_s": 1.01,
+        "detail": ""
+      },
+      {
+        "name": "long_ctx_needle",
+        "passed": true,
+        "elapsed_s": 3.93,
+        "detail": ""
+      }
+    ]
+  },
+  "speed_probes": {
+    "c1_temp0_400": {
+      "mean_decode_tok_s": 120.63,
+      "mean_e2e_wall_tok_s": 115.81,
+      "mean_ttft_s": 0.146,
+      "mean_comp_tokens": 400,
+      "trials": [
+        {
+          "ttft_s": 0.1444,
+          "decode_tok_s": 119.74,
+          "e2e_wall_tok_s": 115.05,
+          "comp_tokens": 400
+        },
+        {
+          "ttft_s": 0.1445,
+          "decode_tok_s": 123.14,
+          "e2e_wall_tok_s": 118.18,
+          "comp_tokens": 400
+        },
+        {
+          "ttft_s": 0.1497,
+          "decode_tok_s": 119.01,
+          "e2e_wall_tok_s": 114.21,
+          "comp_tokens": 400
+        }
+      ]
+    },
+    "c1_temp03_400": {
+      "mean_decode_tok_s": 126.79,
+      "mean_e2e_wall_tok_s": 121.37,
+      "mean_ttft_s": 0.149,
+      "mean_comp_tokens": 400,
+      "trials": [
+        {
+          "ttft_s": 0.1558,
+          "decode_tok_s": 126.22,
+          "e2e_wall_tok_s": 120.6,
+          "comp_tokens": 400
+        },
+        {
+          "ttft_s": 0.1442,
+          "decode_tok_s": 123.0,
+          "e2e_wall_tok_s": 118.06,
+          "comp_tokens": 400
+        },
+        {
+          "ttft_s": 0.1461,
+          "decode_tok_s": 131.16,
+          "e2e_wall_tok_s": 125.46,
+          "comp_tokens": 400
+        }
+      ]
+    },
+    "c4_temp03_400": {
+      "mean_per_user_decode_tok_s": 70.69,
+      "mean_combined_decode_tok_s": 272.4,
+      "mean_sum_per_user_decode_tok_s": 282.75,
+      "mean_combined_e2e_wall_tok_s": 257.11,
+      "mean_ttft_s": 0.446,
+      "trials": [
+        {
+          "mean_per_user_decode_tok_s": 71.85,
+          "combined_decode_window_tok_s": 280.54,
+          "sum_per_user_decode_tok_s": 287.41,
+          "combined_e2e_wall_tok_s": 261.75,
+          "mean_ttft_s": 0.423,
+          "total_comp_tokens": 1600
+        },
+        {
+          "mean_per_user_decode_tok_s": 69.52,
+          "combined_decode_window_tok_s": 264.27,
+          "sum_per_user_decode_tok_s": 278.08,
+          "combined_e2e_wall_tok_s": 252.47,
+          "mean_ttft_s": 0.469,
+          "total_comp_tokens": 1600
+        }
+      ]
+    }
+  }
+}
