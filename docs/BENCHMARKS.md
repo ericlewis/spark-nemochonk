@@ -1,6 +1,6 @@
 # Detailed Benchmarks & Stage History
 
-Complete Stage A → **Stage Q2 / Stage R5c-full** (`nemochonk-vllm:fast-v14`, permanent `2418 MHz` stock GB10 ceiling) evaluation and benchmark progression for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on NVIDIA DGX Spark (`aarch64` GB10, SM 12.1).
+Complete Stage A → **Stage R7b** (`nemochonk-vllm:fast-v16`, permanent `2418 MHz` stock GB10 ceiling) evaluation and benchmark progression for `mistralai/NemoChonk-Flash-422B-A24B-Preview` on NVIDIA DGX Spark (`aarch64` GB10, SM 12.1).
 
 For the concise quick start and recommended presets, see [`README.md`](../README.md).
 
@@ -54,10 +54,12 @@ For the concise quick start and recommended presets, see [`README.md`](../README
 | Stage R5d (`fast-v14` uncapped `-rgc`, max `64°C`) | 134.5 (156.4ms) | 130.9 | **143.3** | 150.5 *(warm 188ms)* | **268.9** (306.5ms) | 413.1 (554.7ms) |
 | Stage R6 (`fast-v15` ablation: stock `b12x` + `0022/0023`) | 122.6 (149.6ms) | 129.8 | 123.3 | 119.4 (4266.3ms) | 265.6 (308.8ms) | 402.8 (532.8ms) |
 | **Stage Q2 (`fast-v14` 2× TP2 CHAMPION @ `2418 MHz`, `262k`, `int3_g64_h64`, zero offline cal)** | **53.8** (200.4ms) | **57.1** | **55.1** | **60.3** (**15755.6ms**) | **126.9** (314.3ms) | **205.3** (501.2ms) |
-| **Stage R5c-full (`fast-v14` 8× 1M CHAMPION @ permanent `2418 MHz`, cold prefill)** | 118.1 (163.7ms) | 121.0 | **139.5** | **146.2** (**3737.9ms**) | 241.3 (334.8ms) | 397.8 *(580.7ms; ±27.1)* |
+| **Stage R5c-full (`fast-v14` 8× 1M CHAMPION @ permanent `2418 MHz`, cold prefill)** | 118.1 (163.7ms) | 121.0 | 139.5 | 146.2 (3737.9ms) | 241.3 (334.8ms) | 397.8 *(580.7ms; ±27.1)* |
+| Stage R7a (`fast-v16`: `b12x@4c58f170` + `btopk`, *contended w/ live ~89k client*) | 71.0 *(266.6ms)* | 70.4 | 80.7 | 89.6 (**3561.9ms**) | 206.2 (410.2ms) | 346.6 (585.6ms) |
+| **Stage R7b (`fast-v16` 8× 1M CHAMPION: `b12x@4c58f170` + `0024` + `0025` routed overlap)** | **137.8** (**163.3ms**) | **147.5** | **148.2** | **146.7** (5679.9ms) | **304.1** (**319.0ms**) | **414.5** (599.7ms; ±8.0) |
 
-Cumulative speedup Baseline (4× `preview`) → **Stage R5b (`fast-v14` + `7.0.0-1027` / `580.196.07`, 8× 1M Champion)**:
-**`5.25×`** prose-low (`4.65×` TTFT) · **`5.57×`** prose-high · **`5.59×`** code · **`4.81×`** 4k · **`4.15×`** `c=4` · **`4.81×`** `c=8` (`436.8 tok/s`!)
+Cumulative speedup Baseline (4× `preview`) → **Stage R7b (`fast-v16` + `7.0.0-1027` / `580.196.07` + `2418 MHz`, 8× 1M Champion)**:
+**`5.81×`** prose-low (`4.25×` TTFT) · **`5.69×`** prose-high · **`5.98×`** code · **`4.75×`** 4k · **`4.77×`** `c=4` (**`304.1 tok/s`!**) · **`4.56×`** `c=8` (`414.5 tok/s`, peak `R5c`: `457.6`)
 
 ---
 
@@ -237,3 +239,14 @@ After permanently raising `spark-gpu-clock-cap.service` from `2200 → 2418 MHz`
 - **Quality:** `3/3` quality gate *(after 1 markdown-fence retry on Q2)* · **`49/50` GSM8K-50 (`24.06s`)** · **`17/17` functional** (1st try).
 - **Speed (`eval_suite.py`):** `c1 t=0.0` `99.85` (`96.08` e2e_400, `0.164s` TTFT) · `c1 t=0.3` **`122.11`** (`116.92` e2e_400, **`0.154s` TTFT**) · `c4 t=0.3` **`61.98`/user / `236.57` combined** (`247.89` sum-per-user, `227.06` e2e, `0.441s` TTFT).
 - **Speed (`bench.py` cold prefill):** `c1_prose_low` `118.1` (`163.7ms`) · `c1_prose_high` `121.0` (`179.2ms`) · `c1_code` **`139.5`** (`164.3ms`) · `c1_4k` **`146.2`** (**`3,737.9ms` cold TTFT**, `−232ms` vs `R5b`) · `c4_short` `241.3` (`64.0`/req, `334.8ms`) · `c8_short` `397.8` (`55.2`/req, `580.7ms`, `±27.1` variance; peak `2418 MHz` `R5c` run hit **`457.6 tok/s` / `59.5`/req**).
+
+---
+
+## `Stage R7a` & `Stage R7b` (`fast-v16`: `b12x@4c58f170` + `vllm#72427` Bounded Top-K + Parallel Humming Routed-MoE Overlap)
+
+- **`Stage R7a` (`--sm121-bounded-topk`, `HUMMING_ROUTED_OVERLAP=0`):** Passed `3/3` quality, `49/50` GSM8K-50 (`31.54s`), and `17/17` functional (1st try) with **`4,704,594` KV tokens (`4.49×` at 1M)** and **`c1_4k` cold TTFT `3,561.9ms`** (`−176ms` vs `R5c-full`). *(Note: an external live client grew from `~89k` to `~193k` tokens during `R7a`, decoding standalone at `101–139 tok/s`, so `R7a`'s `bench.py` numbers reflect `Running: 2 / 5 / 9` contention.)*
+- **`Stage R7b` (`--sm121-bounded-topk --humming-routed-overlap`, uncontended `Running: 1 / 4 / 8` — NEW LIVE CHAMPION):**
+  - **Memory & Graph:** `25.79 GiB/rank`, **`3.22 GiB` CUDA graphs (`−0.23 GiB` vs `R5c-full`)**, **`4,775,601` KV tokens (`4.55×` at `1M`, `+72k` vs `R5c-full`)**, `pack_unpack_jit=0`, **`19–23 GiB` `MemAvailable`**, **`54–66°C`**, `0x0` throttle.
+  - **Quality:** **`3/3` quality gate** (1st try; **LRU `8.41s` vs `17.45s`**) · **`49/50` GSM8K-50 (`24.69s`)** · **`17/17` functional** (1st try; **LRU `8.14s` vs `13.76s`**).
+  - **Speed (`eval_suite.py`):** `c1 t=0.0` **`123.67`** (`118.69` e2e_400, **`0.144s` TTFT**, **`+23.9%`** vs `R5c-full`) · `c1 t=0.3` **`129.21`** (`123.33` e2e_400, `0.156s` TTFT, **`+5.8%`**) · `c4 t=0.3` **`69.62`/user / `261.95` combined** (`278.51` sum, `246.06` e2e, **`0.407s` TTFT**, **`+10.7%`**).
+  - **Speed (`bench.py`):** `c1_prose_low` **`137.8`** (`163.3ms`, **`+16.7%`**) · `c1_prose_high` **`147.5`** (`168.3ms`, **`+21.9%`**) · `c1_code` **`148.2`** (`165.0ms`, **`+6.2%`**) · `c1_4k` **`146.7`** (`5,679.9ms` cold TTFT due to prefill side-stream contention) · **`c4_short` `304.1 tok/s`** (**`78.8`/req**, `319.0ms`, **`+26.0%` vs `R5c-full` / `+14.9%` vs `R5b`**) · `c8_short` **`414.5 tok/s`** (**`58.3`/req**, `wall=395.2 ±8.0`, **`3.4×` tighter variance**).

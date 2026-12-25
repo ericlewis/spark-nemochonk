@@ -8,9 +8,10 @@ show_usage() {
 Usage: ./scripts/launch_tp8.sh [--preset <name>] [options]
 
 Presets:
-  champion (alias: r4)  Live Stage R4 1M-ctx champion: int3_g64_h64 MoE, fp8-gate/indexer,
-                        pad_n=128, batch-sharded draft, gated lenient 0.8, 3/4/3 dynamic spec
-                        (49/50 GSM8K-50, 17/17 func, 111-127 c1, 261.8 c4, 402.7 c8, 4.69M KV)
+  champion (alias: r4)  Live Stage R7b 1M-ctx champion (fast-v16): int3_g64_h64 MoE,
+                        b12x@4c58f170, SM121 40KiB bounded_radix_topk, Humming routed
+                        MoE side-stream overlap, pad_n=128, batch-sharded draft, 3/4/3
+                        (49/50 GSM8K-50, 17/17 func, 129.2 c1 t=0.3, 148.2 code, 304.1 c4, 414.5 c8, 4.78M KV)
   smart                 Balanced dynamic-spec preset (3/4/3, top_k=8, gated lenient 0.6)
   lossless              Native MXFP4 experts, zero pruning, exact delta=0.0, MTP=3
   fast                  MXFP4 experts, top_k=6, lenient_delta=0.6, MTP=4
@@ -18,12 +19,14 @@ Presets:
 
 Common options:
   -h, --help                Show this help and exit
-  --image <tag>             Docker image (default: nemochonk-vllm:fast-v14)
+  --image <tag>             Docker image (default: nemochonk-vllm:fast-v16)
   --max-model-len <N>       Context length (default: 1048576)
   --gmu, --gpu-memory-utilization <f>  GPU memory utilization (default: 0.65)
   --moe-3bit <fmt>          Online Humming 3-bit MoE (e.g. int3_g64_h64, uint3_g64_h64)
   --humming-pad-n <N>       Humming MoE N-padding alignment (default: 256; champion: 128)
   --batch-sharded-draft     Enable batch-sharded probabilistic MTP draft sampling
+  --sm121-bounded-topk      Enable SM121 40 KiB bounded radix top-k (vllm#72427)
+  --humming-routed-overlap  Enable Humming 3-bit routed MoE side-stream overlap (Patch 0025)
   --no-sparknet             Disable SparkNet 1-shot RoCE collectives (use NCCL)
   --strict-plain-chat-grammar  Keep Lark grammar enabled for plain chat requests
   --model-dir <path>        Override snapshot path inside container
@@ -46,7 +49,7 @@ fi
 # shellcheck source=nodes.conf.tp8.example
 source "$NODES_CONF"
 
-IMAGE="${IMAGE:-nemochonk-vllm:fast-v14}"
+IMAGE="${IMAGE:-nemochonk-vllm:fast-v16}"
 MODEL_DIR="${MODEL_DIR:-/root/.cache/huggingface/hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/bc99044e7a0f40f04f349437a65aa4d4677124fc}"
 HF_CACHE_DIR="${HF_CACHE_DIR:-${HOME}/.cache/huggingface}"
 CACHE_DIR="${CACHE_DIR:-${HOME}/.cache/spark-nemochonk}"
@@ -97,6 +100,8 @@ MTP_MOE_BITS=""
 BATCH_SHARDED_DRAFT=0
 GDP_FUSED_DECODE=0
 GDP_B12X_PREFILL=0
+SM121_BOUNDED_TOPK=0
+HUMMING_ROUTED_OVERLAP=0
 OVERLAP_SHARED=0
 FP8_INDEXER=0
 FP8_GATE=0
@@ -151,6 +156,8 @@ while [[ $# -gt 0 ]]; do
     --batch-sharded-draft) BATCH_SHARDED_DRAFT=1; shift ;;
     --gdp-fused-decode) GDP_FUSED_DECODE=1; shift ;;
     --gdp-b12x-prefill) GDP_B12X_PREFILL=1; shift ;;
+    --sm121-bounded-topk) SM121_BOUNDED_TOPK=1; shift ;;
+    --humming-routed-overlap) HUMMING_ROUTED_OVERLAP=1; shift ;;
     --overlap-shared) OVERLAP_SHARED=1; shift ;;
     --fp8-indexer) FP8_INDEXER=1; shift ;;
     --fp8-gate) FP8_GATE=1; shift ;;
@@ -169,7 +176,7 @@ while [[ $# -gt 0 ]]; do
           DYNAMIC_SPEC="[[1, 1, 3], [2, 4, 4], [5, 32, 3]]"
           MOE_TOPK=6; MOE_MIN_P="0.15"; MOE_MIN_K=3; LENIENT_DELTA="0.8"; LENIENT_GATED=1
           MXFP8_PREFILL_M=128; BATCH_SHARDED=1; BATCH_SHARDED_DRAFT=1
-          GDP_FUSED_DECODE=1; GDP_B12X_PREFILL=0
+          GDP_FUSED_DECODE=1; GDP_B12X_PREFILL=0; SM121_BOUNDED_TOPK=1; HUMMING_ROUTED_OVERLAP=1
           ;;
         lossless)
           SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
@@ -177,7 +184,7 @@ while [[ $# -gt 0 ]]; do
           MTP_DRAFT_BITS=3; MTP_DEPTH=3; DRAFT_METHOD="probabilistic"; REJECT_METHOD="block"
           MOE_TOPK=0; MOE_MIN_P="0.0"; MOE_MIN_K=2; LENIENT_DELTA="0.0"
           MXFP8_PREFILL_M=128; BATCH_SHARDED=1
-          GDP_FUSED_DECODE=1; GDP_B12X_PREFILL=0
+          GDP_FUSED_DECODE=1; GDP_B12X_PREFILL=0; SM121_BOUNDED_TOPK=1; HUMMING_ROUTED_OVERLAP=0
           ;;
         fast)
           SM121_BF16=1; SM121_WIDERES=1; TRUNK_4BIT="nvfp4"; LMHEAD_4BIT="nvfp4"; LINEAR_BACKEND="humming"
@@ -227,7 +234,7 @@ fi
 if [[ "$FP8_W8A16" -eq 1 && -z "$LINEAR_BACKEND" ]]; then
   LINEAR_BACKEND="marlin"
 fi
-CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}_bp${B12X_PREFILL_M}_os${OVERLAP_SHARED}_fi${FP8_INDEXER}_fg${FP8_GATE}_mdb${MTP_DRAFT_BITS}_mp8${MXFP8_PREFILL_M}_bs${BATCH_SHARDED}_pdl${SM121_PDL}_lg${LENIENT_GATED}_m3${MOE_3BIT:-0}_pn${HUMMING_PAD_N}_mm${MTP_MOE_BITS:-0}_bsd${BATCH_SHARDED_DRAFT}_gfd${GDP_FUSED_DECODE}_gbp${GDP_B12X_PREFILL}"
+CACHE_TAG="g${SM121_GEMV}_b${SM121_BF16}_w${SM121_WIDERES}_m${FP8_W8A16}_a${MARLIN_ATOMIC}_t${FP8_TRUNK}_h${FP8_LMHEAD}_t4${TRUNK_4BIT:-0}_h4${LMHEAD_4BIT:-0}_su${SHARD_ROUTED_UP}_lb${LINEAR_BACKEND:-0}_hm${HUMMING_MOE_GEMM:-0}_tk${MOE_TOPK:-0}_mp${MOE_MIN_P:-0}_mk${MOE_MIN_K:-2}_bp${B12X_PREFILL_M}_os${OVERLAP_SHARED}_fi${FP8_INDEXER}_fg${FP8_GATE}_mdb${MTP_DRAFT_BITS}_mp8${MXFP8_PREFILL_M}_bs${BATCH_SHARDED}_pdl${SM121_PDL}_lg${LENIENT_GATED}_m3${MOE_3BIT:-0}_pn${HUMMING_PAD_N}_mm${MTP_MOE_BITS:-0}_bsd${BATCH_SHARDED_DRAFT}_gfd${GDP_FUSED_DECODE}_gbp${GDP_B12X_PREFILL}_btk${SM121_BOUNDED_TOPK}_hro${HUMMING_ROUTED_OVERLAP}"
 
 echo "Stopping any prior nemochonk-vllm containers (cache tag: ${CACHE_TAG})..."
 for entry in "${NODES[@]}"; do
@@ -267,6 +274,8 @@ for entry in "${NODES[@]}"; do
     -e "VLLM_ML5_BATCH_SHARDED_DRAFT=${BATCH_SHARDED_DRAFT}"
     -e "VLLM_ML5_GDP_FUSED_DECODE=${GDP_FUSED_DECODE}"
     -e "VLLM_ML5_GDP_B12X_PREFILL=${GDP_B12X_PREFILL}"
+    -e "VLLM_ML5_SM121_BOUNDED_TOPK=${SM121_BOUNDED_TOPK}"
+    -e "VLLM_ML5_HUMMING_ROUTED_OVERLAP=${HUMMING_ROUTED_OVERLAP}"
     -e "VLLM_ML5_OVERLAP_SHARED_EXPERTS=${OVERLAP_SHARED}"
     -e "VLLM_ML5_FP8_INDEXER=${FP8_INDEXER}"
     -e "VLLM_ML5_FP8_GATE=${FP8_GATE}"

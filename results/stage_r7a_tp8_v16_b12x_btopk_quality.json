@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 3.454,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 385,
+      "completion_tokens": 347,
+      "completion_tokens_details": {
+        "reasoning_tokens": 227
+      }
+    },
+    "reasoning_len": 609,
+    "content": "Compute using modular arithmetic:\n\n1. \\(17^2 = 289 \\equiv 289 - 2(97) = 95 \\equiv -2 \\pmod{97}\\).\n2. Therefore, \\(17^4 = (17^2)^2 \\equiv (-2)^2 = 4 \\pmod{97}\\).\n3. Multiply by \\(17\\):  \n   \\[\n   17^5 = 17^4 \\cdot 17 \\equiv 4 \\cdot 17 = 68 \\pmod{97}.\n   \\]\n\n**Final integer: 68**",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 19.208,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 813,
+      "completion_tokens": 735,
+      "completion_tokens_details": {
+        "reasoning_tokens": 595
+      }
+    },
+    "reasoning_len": 2675,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "from collections import OrderedDict\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.cache = OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key not in self.cache:\n            return -1\n        self.cache.move_to_end(key)\n        return self.cache[key]\n\n    def put(self, key: int, value: int) -> None:\n        if key in self.cache:\n            self.cache.move_to_end(key)\n        self.cache[key] = value\n        if len(self.cache) > self.capacity:\n            self.cache.popitem(last=False)\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 1.118,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 171,
+      "completion_tokens": 68,
+      "completion_tokens_details": {
+        "reasoning_tokens": 46
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "IsbxaNVp0",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}

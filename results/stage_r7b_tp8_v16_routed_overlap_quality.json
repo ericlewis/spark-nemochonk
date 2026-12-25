@@ -1,0 +1,53 @@
+{
+  "math_high": {
+    "elapsed_s": 2.257,
+    "usage": {
+      "prompt_tokens": 38,
+      "total_tokens": 429,
+      "completion_tokens": 391,
+      "completion_tokens_details": {
+        "reasoning_tokens": 264
+      }
+    },
+    "reasoning_len": 658,
+    "content": "Using modular arithmetic:\n\n1. \\(17^2 = 289\\), and \\(289 \\equiv 95 \\equiv -2 \\pmod{97}\\).\n2. Therefore, \\(17^4 = (17^2)^2 \\equiv (-2)^2 = 4 \\pmod{97}\\).\n3. Multiply by \\(17\\):\n   \\[\n   17^5 = 17^4 \\cdot 17 \\equiv 4 \\cdot 17 = 68 \\pmod{97}.\n   \\]\n\nSince \\(68\\) is between \\(0\\) and \\(96\\), the final integer is:\n\n**68**",
+    "has_expected_answer": true
+  },
+  "coding_lru": {
+    "elapsed_s": 8.414,
+    "usage": {
+      "prompt_tokens": 78,
+      "total_tokens": 1456,
+      "completion_tokens": 1378,
+      "completion_tokens_details": {
+        "reasoning_tokens": 992
+      }
+    },
+    "reasoning_len": 4116,
+    "tests_passed": 5,
+    "tests_total": 5,
+    "code": "class LRUCache:\n    class _Node:\n        __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n        def __init__(self, key: int = 0, value: int = 0):\n            self.key = key\n            self.value = value\n            self.prev = None\n            self.next = None\n\n    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.cache = {}\n\n        self.head = self._Node()\n        self.tail = self._Node()\n        self.head.next = self.tail\n        self.tail.prev = self.head\n\n    def _remove(self, node: _Node) -> None:\n        node.prev.next = node.next\n        node.next.prev = node.prev\n\n    def _add_to_front(self, node: _Node) -> None:\n        node.prev = self.head\n        node.next = self.head.next\n        self.head.next.prev = node\n        self.head.next = node\n\n    def get(self, key: int) -> int:\n        node = self.cache.get(key)\n        if node is None:\n            return -1\n\n        self._remove(node)\n        self._add_to_front(node)\n        return node.value\n\n    def put(self, key: int, value: int) -> None:\n        if self.capacity <= 0:\n            return\n\n        node = self.cache.get(key)\n        if node is not None:\n            node.value = value\n            self._remove(node)\n            self._add_to_front(node)\n            return\n\n        node = self._Node(key, value)\n        self.cache[key] = node\n        self._add_to_front(node)\n\n        if len(self.cache) > self.capacity:\n            lru = self.tail.prev\n            self._remove(lru)\n            del self.cache[lru.key]\n"
+  },
+  "tool_calling": {
+    "elapsed_s": 4.334,
+    "usage": {
+      "prompt_tokens": 103,
+      "total_tokens": 180,
+      "completion_tokens": 77,
+      "completion_tokens_details": {
+        "reasoning_tokens": 44
+      }
+    },
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "NTc4xPwEH",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"location\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ]
+  }
+}

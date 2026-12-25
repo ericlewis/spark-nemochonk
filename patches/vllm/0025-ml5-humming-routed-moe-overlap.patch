@@ -1,0 +1,133 @@
+--- a/vllm/models/mistral/mistral_large5/nvidia/routed_moe_overlap.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/routed_moe_overlap.py
+@@ -67,6 +67,9 @@
+ from vllm.models.mistral.mistral_large5.nvidia.flashinfer_cutedsl_mxfp4_moe import (
+     FlashInferCuteDSLMxfp4Experts,
+ )
++from vllm.model_executor.layers.fused_moe.experts.fused_humming_moe import (
++    HummingIndexedExperts,
++)
+ from vllm.platforms import current_platform
+ from vllm.utils.platform_utils import get_device_name_as_file_name
+ from vllm.utils.torch_utils import (
+@@ -152,6 +155,15 @@
+     `VLLM_MISTRAL_ROUTED_MOE_OVERLAP_CONFIG_DIR` if set (or directly if it
+     points to a JSON file), else `routed_moe_overlap_configs/`. Missing configs
+     disable overlap with a warning."""
++    if (
++        experts_cls is HummingIndexedExperts
++        and os.getenv("VLLM_ML5_HUMMING_ROUTED_OVERLAP", "0") == "1"
++    ):
++        return _OverlapPolicy(
++            side_all_reduce_max_tokens=0,
++            green_min_tokens=999999,
++            clc_min_tokens=999999,
++        )
+     if experts_cls not in _SUPPORTED_EXPERTS:
+         return None
+     # FlashInfer's swap-AB CuTe-DSL MoE can hang when its idle gather warps
+--- a/vllm/model_executor/layers/fused_moe/modular_kernel.py
++++ b/vllm/model_executor/layers/fused_moe/modular_kernel.py
+@@ -7,6 +7,7 @@
+ from math import prod
+ from typing import TYPE_CHECKING, Any, final
+ 
++import os
+ import torch
+ 
+ import vllm.envs as envs
+@@ -1392,10 +1393,21 @@
+             fused_out = _resize_cache(common_workspace, fused_out_shape)
+             return workspace13, workspace2, fused_out, False
+ 
+-        common_workspace, workspace2 = current_workspace_manager().get_simultaneous(
+-            ((max_shape_size,), workspace_dtype),
+-            (workspace2_shape, workspace_dtype),
+-        )
++        if (
++            os.getenv("VLLM_ML5_HUMMING_ROUTED_OVERLAP", "0") == "1"
++            and type(self.fused_experts).__name__ == "HummingIndexedExperts"
++        ):
++            common_workspace = torch.empty(
++                (max_shape_size,), dtype=workspace_dtype, device=device
++            )
++            workspace2 = torch.empty(
++                workspace2_shape, dtype=workspace_dtype, device=device
++            )
++        else:
++            common_workspace, workspace2 = current_workspace_manager().get_simultaneous(
++                ((max_shape_size,), workspace_dtype),
++                (workspace2_shape, workspace_dtype),
++            )
+         workspace13 = _resize_cache(common_workspace, workspace13_shape)
+         if fused_out_alias is None:
+             fused_out = _resize_cache(common_workspace, fused_out_shape)
+--- a/vllm/models/mistral/mistral_large5/nvidia/model.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/model.py
+@@ -621,22 +621,42 @@
+                             )
+                         )
+                     else:
+-                        if not reduce_update:
+-                            shared_output = tensor_model_parallel_all_reduce(
+-                                shared_output
++                        if self.mlp._shard_routed_up:
++                            routed_output = torch.ops.vllm.mistral_large5_routed_moe_join(
++                                token,
++                                overlap_shortcut,
++                                quant_data,
++                                quant_scale,
++                                shared_output,
++                                layer_name,
++                                overlap.latent_size,
++                            )
++                            routed_output = self.mlp.routed_epilogue(
++                                routed_output, reduced=False
++                            )
++                            shared_output = shared_output + routed_output
++                            if not reduce_update:
++                                shared_output = tensor_model_parallel_all_reduce(
++                                    shared_output
++                                )
++                            routed_output = None
++                        else:
++                            if not reduce_update:
++                                shared_output = tensor_model_parallel_all_reduce(
++                                    shared_output
++                                )
++                            routed_output = torch.ops.vllm.mistral_large5_routed_moe_join(
++                                token,
++                                overlap_shortcut,
++                                quant_data,
++                                quant_scale,
++                                shared_output,
++                                layer_name,
++                                overlap.latent_size,
++                            )
++                            routed_output = self.mlp.routed_epilogue(
++                                routed_output, reduced=False
+                             )
+-                        routed_output = torch.ops.vllm.mistral_large5_routed_moe_join(
+-                            token,
+-                            overlap_shortcut,
+-                            quant_data,
+-                            quant_scale,
+-                            shared_output,
+-                            layer_name,
+-                            overlap.latent_size,
+-                        )
+-                        routed_output = self.mlp.routed_epilogue(
+-                            routed_output, reduced=False
+-                        )
+                 else:
+                     use_local_moe = (
+                         gather is not None and local is not None and local.local_moe
+@@ -663,6 +683,8 @@
+                         )
+                 if reduce_update:
+                     update, extra_update = shared_output, routed_output
++                elif routed_output is None:
++                    update, extra_update = shared_output, None
+                 else:
+                     update, extra_update = routed_output, shared_output
+             else:

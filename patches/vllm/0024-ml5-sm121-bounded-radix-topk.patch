@@ -1,0 +1,69 @@
+--- a/vllm/model_executor/layers/indexer_topk.py
++++ b/vllm/model_executor/layers/indexer_topk.py
+@@ -5,6 +5,7 @@
+ import functools
+ import time
+ 
++import os
+ import torch
+ 
+ import vllm.envs as envs
+@@ -556,22 +557,42 @@
+                 max_seq_len,
+             )
+         elif backend == "persistent":
+-            (topk_workspace,) = current_workspace_manager().get_simultaneous(
+-                ((RADIX_TOPK_WORKSPACE_SIZE,), torch.uint8),
+-            )
+-            # persistent_topk's last argument is the host-side "max seq_len
+-            # across rows" bound (it gates the sampled_topk path and clamps
+-            # per-row lengths), not the padded row width: logits is sized to
+-            # max_model_len, so passing its width would incorrectly enable the
+-            # long-row kernels on short-context batches.
+-            torch.ops._C.persistent_topk(
+-                logits,
+-                self._row_ends(seq_lens, next_n, logits.shape[0]),
+-                topk_indices,
+-                topk_workspace,
+-                topk_tokens,
+-                max_seq_len,
+-            )
++            num_rows = logits.shape[0]
++            if (
++                os.environ.get("VLLM_ML5_SM121_BOUNDED_TOPK", "0") == "1"
++                and logits.stride(1) == 1
++                and topk_tokens in (512, 1024, 2048)
++                and logits.dtype in (torch.float32, torch.bfloat16)
++                and not (
++                    num_rows <= 2 and max_seq_len >= 65536 and logits.stride(0) >= 65536
++                )
++            ):
++                import spark_sm121_ops  # noqa: F401
++
++                logger.info_once(
++                    "Sparse indexer decode top-k: using SM121 40KiB bounded_radix_topk"
++                )
++                row_ends = self._row_ends(seq_lens, next_n, num_rows).contiguous()
++                torch.ops.spark_sm121.bounded_radix_topk(
++                    logits, row_ends, topk_indices, topk_tokens, max_seq_len
++                )
++            else:
++                (topk_workspace,) = current_workspace_manager().get_simultaneous(
++                    ((RADIX_TOPK_WORKSPACE_SIZE,), torch.uint8),
++                )
++                # persistent_topk's last argument is the host-side "max seq_len
++                # across rows" bound (it gates the sampled_topk path and clamps
++                # per-row lengths), not the padded row width: logits is sized to
++                # max_model_len, so passing its width would incorrectly enable the
++                # long-row kernels on short-context batches.
++                torch.ops._C.persistent_topk(
++                    logits,
++                    self._row_ends(seq_lens, next_n, num_rows),
++                    topk_indices,
++                    topk_workspace,
++                    topk_tokens,
++                    max_seq_len,
++                )
+         elif backend == "flashinfer":
+             # Deferred: importing flashinfer initializes CUDA at import time.
+             from flashinfer.topk import top_k_ragged_transform

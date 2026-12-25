@@ -598,7 +598,10 @@ void wide_read_rms_norm(
     #undef LAUNCH_WR
 }
 
+void bounded_radix_topk(const torch::Tensor& logits, const torch::Tensor& lengths, torch::Tensor& output, int64_t topk, int64_t max_seq_len);
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+    m.def("bounded_radix_topk", &bounded_radix_topk, "SM121 40KiB bounded radix top-k");
     m.def("fp8_w8a16_gemv", &fp8_w8a16_gemv, "SM121 FP8 W8A16 GEMV");
     m.def("bf16_gemv", &bf16_gemv, "SM121 BF16 Split-K GEMV");
     m.def("wide_read_rms_norm", &wide_read_rms_norm, "SM121 WideResidual RMSNorm");

@@ -1,0 +1,24 @@
+FROM nemochonk-vllm:fast-v14
+COPY tmp_v16/b12x-4c58f170.tar.gz tmp_v16/SHA256SUMS /tmp/b12x/
+COPY patches/b12x/ /tmp/patches/b12x/
+COPY patches/vllm/0024-ml5-sm121-bounded-radix-topk.patch \
+     patches/vllm/0025-ml5-humming-routed-moe-overlap.patch \
+     /tmp/patches/vllm/
+COPY csrc/ /tmp/csrc/
+RUN set -eu; \
+    S=/opt/venv/lib/python3.12/site-packages; \
+    cd /tmp/b12x; grep " b12x-4c58f170.tar.gz$" SHA256SUMS | sha256sum -c -; \
+    rm -rf "$S/flashinfer/experimental/b12x" "$S/b12x"; \
+    tar -xzf b12x-4c58f170.tar.gz -C "$S"; \
+    mkdir -p /opt/spark-nemochonk && rm -rf /opt/spark-nemochonk/b12x-licences; \
+    if [ -d "$S/b12x-licences" ]; then mv "$S/b12x-licences" /opt/spark-nemochonk/; fi; \
+    echo "4c58f170" > /opt/spark-nemochonk/b12x-revision; \
+    cd "$S"; \
+    for p in /tmp/patches/b12x/*.patch; do patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"; done; \
+    python3 -m compileall -q "$S/b12x" "$S/flashinfer/experimental/b12x" >/dev/null; \
+    cd /tmp/csrc; rm -rf build *.egg-info; \
+    TORCH_CUDA_ARCH_LIST="12.0;12.1" pip install --no-build-isolation --no-deps --force-reinstall .; \
+    cd /workspace/vllm; \
+    git apply /tmp/patches/vllm/0024-ml5-sm121-bounded-radix-topk.patch; \
+    git apply /tmp/patches/vllm/0025-ml5-humming-routed-moe-overlap.patch; \
+    rm -rf /tmp/b12x /tmp/patches /tmp/csrc

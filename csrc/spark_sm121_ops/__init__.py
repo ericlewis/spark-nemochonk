@@ -180,3 +180,25 @@ def _wide_read_rms_norm_fake(
         dtype=weight2.dtype if weight2 is not None else weight1.dtype,
     )
     return new_streams, out1, out2
+
+
+@torch.library.custom_op("spark_sm121::bounded_radix_topk", mutates_args={"output"})
+def bounded_radix_topk(
+    logits: torch.Tensor,
+    lengths: torch.Tensor,
+    output: torch.Tensor,
+    topk: int,
+    max_seq_len: int,
+) -> None:
+    _C.bounded_radix_topk(logits, lengths, output, topk, max_seq_len)
+
+
+@bounded_radix_topk.register_fake
+def _bounded_radix_topk_fake(
+    logits: torch.Tensor,
+    lengths: torch.Tensor,
+    output: torch.Tensor,
+    topk: int,
+    max_seq_len: int,
+) -> None:
+    return None
